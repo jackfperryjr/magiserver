@@ -21,6 +21,7 @@ import { listLichLogs, readLichLog, deleteLichLog } from './lib/lich-log-store'
 import { effectiveLimits, resolveRetentionDays, graceRemainingMs, type TierInfo, type TierState } from './lib/tiers'
 import type { AccountStore } from './accounts'
 import { listFiles, readFile, writeFile, deleteFile } from './lich-files'
+import type { ProfileSyncStatus } from './lib/profile-sync-store'
 import { notify } from './push'
 import { checkLichUpdate } from './lib/lich-version'
 
@@ -160,6 +161,7 @@ export class Session {
     // A report filed by ANY of this user's sessions reaches all of them — that is how
     // a character sees what another one, logged in elsewhere, has just recorded.
     this.user.holdings.on('changed', this.onHoldingsChanged)
+    this.user.profileSync.on('changed', this.onProfileSyncChanged)
     map.on('zoneChanged',   (zone: StoredZone) => this.emit('map:zone-changed', zone))
 
     this.charGen.on('connected', ()          => this.emit('chargen:connected'))
@@ -210,6 +212,10 @@ export class Session {
   // outlives the session (it is cached per user), and a dead session left subscribed
   // would be kept alive by it and sent every change for good.
   private readonly onHoldingsChanged = (doc: HoldingsDoc): void => this.emit('holdings:changed', doc)
+  // A push landed (or sync was toggled/rotated from another device): every open
+  // session of this account refreshes its file list + lock badges.
+  private readonly onProfileSyncChanged = (s: ProfileSyncStatus): void =>
+    this.emit('profile-sync:changed', { available: true, ...s })
 
   private emit(channel: string, ...args: unknown[]): void {
     for (const c of this.clients) c(channel, ...args)
@@ -218,8 +224,10 @@ export class Session {
   /**
    * Attach a client (WebSocket) and replay current state to IT ONLY (not the others),
    * then return a detach fn. `replayOutput` re-sends the recent game scrollback — set
-   * for a WATCH attach (a fresh viewer that needs context), but not for an ordinary
-   * reconnect of the session's own client, which would just duplicate its output.
+   * for a WATCH attach (a fresh viewer that needs context) and for a client returning
+   * to its own session after watching, but not for an ordinary reconnect of the
+   * session's own client, which would just duplicate its output. Scrollback carries a
+   * second `replayed` arg so the client can show it without firing triggers on it.
    */
   addClient(emit: Emit, replayOutput = false): () => void {
     this.clients.add(emit)
@@ -232,9 +240,9 @@ export class Session {
     // Sent before the scrollback so any newer objs/exits in it still layer on top.
     const seen = new Set<string>()
     for (const chunk of [this.stickyRoomNav, this.stickyRoomName, this.stickyRoomDesc]) {
-      if (chunk && !seen.has(chunk)) { seen.add(chunk); emit('game:data', chunk) }
+      if (chunk && !seen.has(chunk)) { seen.add(chunk); emit('game:data', chunk, true) }
     }
-    if (replayOutput) for (const r of this.recentOutput) emit('game:data', r)
+    if (replayOutput) for (const r of this.recentOutput) emit('game:data', r, true)
     return () => { this.clients.delete(emit) }
   }
 
@@ -423,8 +431,15 @@ export class Session {
       // Confined to this user's profiles/ + custom/ dirs (see lich-files.ts).
       case 'lich:list-files':  return listFiles(this.userScriptsDir())
       case 'lich:read-file':   return readFile(this.userScriptsDir(), a[0] as string)
-      case 'lich:write-file':  return writeFile(this.userScriptsDir(), a[0] as string, a[1] as string)
-      case 'lich:delete-file': return deleteFile(this.userScriptsDir(), a[0] as string)
+      case 'lich:write-file':  this.assertNotSynced(a[0] as string); return writeFile(this.userScriptsDir(), a[0] as string, a[1] as string)
+      case 'lich:delete-file': this.assertNotSynced(a[0] as string); return deleteFile(this.userScriptsDir(), a[0] as string)
+
+      // GitHub → profiles sync (opt-in, account-only). The push itself arrives over
+      // HTTP (profile-sync-route.ts); these just manage it from Lantern.
+      case 'profile-sync:status':       return this.profileSyncStatus()
+      case 'profile-sync:set-enabled':  this.requireAccountId(); this.user.profileSync.setEnabled(!!a[0]); return this.profileSyncStatus()
+      case 'profile-sync:rotate-token': return { token: this.user.profileSync.rotateToken(this.requireAccountId()) }
+      case 'profile-sync:revoke-token': this.requireAccountId(); this.user.profileSync.revokeToken(); return this.profileSyncStatus()
 
       // native .cmd script engine
       case 'script:list':        return this.cmdEngine.list()
@@ -556,6 +571,9 @@ export class Session {
     // character switch, where the old socket and old Lich are still live. Frees the
     // old Lich's pooled port before we acquire a new one below.
     this.endSession()
+    // What the last character saw is not this one's to replay to the next client.
+    this.recentOutput.length = 0
+    this.stickyRoomName = this.stickyRoomDesc = this.stickyRoomNav = null
     // From here we're holding a game session, so the metrics endpoints should show it
     // (as "(logging in…)" until the character name is parsed). Cleared by endSession.
     this.gameSessionActive = true
@@ -687,6 +705,29 @@ export class Session {
     return userLichHome(this.server.dataDir, this.user.userId)
   }
 
+  /** The signed-in Magiloom account id, or throw — sync tokens are minted per account. */
+  private requireAccountId(): string {
+    const id = /^acct-(.+)$/.exec(this.user.userId)?.[1]
+    if (!id || !this.server.accounts) throw new Error('Sign in to a Magiloom account to use GitHub sync.')
+    return id
+  }
+
+  /** `available` is false for device-bucket (signed-out) sessions: there is no
+   *  account to mint a token against, so the UI hides the feature. */
+  private profileSyncStatus(): ProfileSyncStatus & { available: boolean } {
+    const available = /^acct-/.test(this.user.userId) && !!this.server.accounts
+    return { available, ...this.user.profileSync.status() }
+  }
+
+  /** While GitHub sync is on, the repo owns its files: refuse edits/deletes of them
+   *  here so the next push can't silently overwrite (or resurrect) the change. */
+  private assertNotSynced(rel: string): void {
+    if (this.user.profileSync.isManaged(rel)) {
+      const name = rel.replace(/^profiles[\\/]/, '')
+      throw new Error(`${name} is synced from GitHub — edit it in your repo, or turn GitHub sync off in Settings → Lich.`)
+    }
+  }
+
   /** Is the signed-in Magiloom account on the MAGILOOM_ADMIN_EMAILS allowlist? */
   private isAdmin(): boolean {
     const id = /^acct-(.+)$/.exec(this.user.userId)?.[1]
@@ -782,6 +823,7 @@ export class Session {
    *  Called by the gateway once the last client is gone and grace/keepalive expires. */
   dispose(): void {
     this.user.holdings.off('changed', this.onHoldingsChanged)
+    this.user.profileSync.off('changed', this.onProfileSyncChanged)
     this.loginPassword = null
     this.charGen.disconnect()
     this.endSession()

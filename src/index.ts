@@ -15,6 +15,7 @@ import { effectiveLimits, resolveRetentionDays } from './lib/tiers'
 import { diskSnapshot, invalidateDiskCache } from './lib/disk-usage'
 import { userLichHome } from './lich-home'
 import { exportUserLichData } from './lib/user-export'
+import { handleProfileSyncPush } from './profile-sync-route'
 import {
   initPush, isPushReady, vapidPublicKey, addSubscription, removeSubscription,
 } from './push'
@@ -297,6 +298,14 @@ const httpServer = createServer((req, res) => {
       return
     }
     res.writeHead(405, cors); res.end()
+    return
+  }
+
+  // ── GitHub → profiles sync (per-account sync token; see profile-sync-route.ts) ──
+  if (ACCOUNTS_ENABLED && url.pathname === '/sync/profiles') {
+    handleProfileSyncPush(req, res, { users, accounts, dataDir: DATA_DIR }).catch(() => {
+      if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end('{"ok":false,"error":"Server error."}') }
+    })
     return
   }
 
