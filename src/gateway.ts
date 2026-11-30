@@ -70,6 +70,7 @@ export interface GatewayHandle { snapshot(): GatewaySnapshot }
 /** Extra fields we stash on the upgrade request to carry into the connection. */
 interface ConnReq {
   magiloomUser?: string; magiloomKey?: string; magiloomPaid?: boolean; magiloomWatch?: boolean
+  magiloomReplay?: boolean
 }
 
 /** Attach the game WebSocket gateway at /ws on an existing HTTP server.
@@ -152,6 +153,10 @@ export function attachGateway(
       r.magiloomWatch = false
     }
 
+    // A client coming BACK to its own session after watching another one has wiped its
+    // screen, so it asks for the scrollback. An ordinary reconnect still has it.
+    r.magiloomReplay = r.magiloomWatch || url.searchParams.get('replay') === '1'
+
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
   })
 
@@ -159,7 +164,7 @@ export function attachGateway(
     const userId   = req.magiloomUser ?? 'default'
     const key      = req.magiloomKey ?? userId
     const paid     = req.magiloomPaid ?? false
-    const watching = req.magiloomWatch ?? false
+    const replay   = req.magiloomReplay ?? false
     const emit = (channel: string, ...args: unknown[]) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ t: 'event', channel, args }))
@@ -205,7 +210,7 @@ export function attachGateway(
       }
     }
     const session = live.session
-    const removeClient = session.addClient(emit, watching)
+    const removeClient = session.addClient(emit, replay)
 
     ws.on('message', async (raw) => {
       let msg: InvokeMsg

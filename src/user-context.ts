@@ -2,6 +2,7 @@ import { join } from 'path'
 import { SettingsStore } from './lib/settings-store'
 import { BroadcastBus } from './lib/broadcast-bus'
 import { HoldingsStore } from './lib/holdings-store'
+import { ProfileSyncStore } from './lib/profile-sync-store'
 
 // ── Per-user data isolation ─────────────────────────────────────────────────────
 // The desktop app kept ONE settings.json for a single person (holding several
@@ -24,6 +25,8 @@ export interface UserContext {
   broadcast: BroadcastBus
   /** Account inventory: every character's last INVENTORY LIST / VAULT report. */
   holdings:  HoldingsStore
+  /** Opt-in GitHub → profiles/ sync (shared by the HTTP push route and sessions). */
+  profileSync: ProfileSyncStore
 }
 
 export class UserRegistry {
@@ -54,7 +57,10 @@ export class UserRegistry {
       // The account inventory is per USER on purpose, and shared by every session
       // that user has: it is the one thing here meant to be read from a different
       // character than the one that wrote it.
-      ctx = { userId: id, dir, settings, broadcast: new BroadcastBus(dir), holdings: new HoldingsStore(dir) }
+      ctx = {
+        userId: id, dir, settings, broadcast: new BroadcastBus(dir), holdings: new HoldingsStore(dir),
+        profileSync: new ProfileSyncStore(dir),
+      }
       this.cache.set(id, ctx)
     }
     return ctx
