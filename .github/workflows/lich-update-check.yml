@@ -102,8 +102,13 @@ jobs:
           set -euo pipefail
           docker build -t lich-smoke .
           docker run --rm lich-smoke bash -c '
+            # Same dir flags as lich-manager.ts + provisionLichHome(): without --lib,
+            # Lich derives LIB_DIR from --home and fails to find lib/version.rb.
             home=$(mktemp -d)
-            xvfb-run -a ruby /opt/lich/lich.rbw --dragonrealms --frostbite -g 127.0.0.1:4901 --home="$home" --detachable-client=11998 > /tmp/lich.log 2>&1 &
+            mkdir -p "$home/scripts"
+            ln -s /opt/lich/scripts/*.lic "$home/scripts/" 2>/dev/null || true
+            [ -d /opt/lich/scripts/data ] && ln -s /opt/lich/scripts/data "$home/scripts/data"
+            xvfb-run -a ruby /opt/lich/lich.rbw --dragonrealms --frostbite -g 127.0.0.1:4901 --home="$home" --lib=/opt/lich/lib --scripts="$home/scripts" --detachable-client=11998 > /tmp/lich.log 2>&1 &
             pid=$!
             for i in $(seq 1 45); do
               if ! kill -0 "$pid" 2>/dev/null; then
