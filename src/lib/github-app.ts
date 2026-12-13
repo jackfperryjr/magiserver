@@ -145,14 +145,45 @@ export function resolveGitHubAuth(repo: string): GitHubAuth | null {
   return pat ? new PatAuth(pat) : null
 }
 
+/** Re-enable a workflow. GitHub silently disables every workflow that has a
+ *  `schedule:` trigger once a public repo goes 60 days without a commit, and a
+ *  disabled workflow refuses workflow_dispatch too — so a quiet repo (lootify only
+ *  changes when its job does) stops running with no notice beyond an email. There is
+ *  no repo setting to opt out; this PUT is the only lever. It is idempotent (204 on
+ *  an already-active workflow) and needs the same Actions: write the dispatch does. */
+export async function enableWorkflow(auth: GitHubAuth, repo: string, workflow: string): Promise<void> {
+  const res = await fetch(`${API}/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/enable`, {
+    method: 'PUT',
+    headers: {
+      accept: 'application/vnd.github+json',
+      authorization: `Bearer ${await auth.token()}`,
+      'x-github-api-version': '2022-11-28',
+      'user-agent': 'magiloom-server',
+    },
+  })
+  if (res.status === 204) return
+  throw new Error(`enable ${repo}/${workflow} -> ${res.status} ${(await res.text()).slice(0, 200)}`)
+}
+
 /** POST a workflow_dispatch. Resolves on GitHub's 204; throws with the API's own
  *  message otherwise, because the useful ones (404 = App not installed / no Actions
  *  permission, 422 = workflow lacks a workflow_dispatch trigger) are worth logging
- *  verbatim rather than as "dispatch failed". */
+ *  verbatim rather than as "dispatch failed".
+ *
+ *  Re-enables the workflow first (see enableWorkflow), so an inactivity auto-disable
+ *  heals on the next dispatch instead of failing every morning until someone looks.
+ *  A failed enable is not fatal on its own: the dispatch still runs, and if the
+ *  workflow really was disabled its 422 carries the enable error alongside it. */
 export async function dispatchWorkflow(
   auth: GitHubAuth, repo: string, workflow: string, ref: string,
   inputs?: Record<string, string>,
 ): Promise<void> {
+  let enableError: string | null = null
+  try {
+    await enableWorkflow(auth, repo, workflow)
+  } catch (err) {
+    enableError = err instanceof Error ? err.message : String(err)
+  }
   const res = await fetch(`${API}/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, {
     method: 'POST',
     headers: {
@@ -165,7 +196,8 @@ export async function dispatchWorkflow(
     body: JSON.stringify(inputs ? { ref, inputs } : { ref }),
   })
   if (res.status === 204) return
-  throw new Error(`dispatch ${repo}/${workflow} -> ${res.status} ${(await res.text()).slice(0, 200)}`)
+  const detail = `dispatch ${repo}/${workflow} -> ${res.status} ${(await res.text()).slice(0, 200)}`
+  throw new Error(enableError ? `${detail} (re-enable also failed: ${enableError})` : detail)
 }
 
 /** A REST call to the GitHub API with the given credential. Returns the parsed JSON
