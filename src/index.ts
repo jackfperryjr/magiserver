@@ -24,6 +24,7 @@ import {
   startLichUpdateCron, stopLichUpdateCron, lichUpdateStatus, maintenanceNotice,
   setLichUpdateHold, triggerLichCheckNow,
 } from './lich-update-cron'
+import { clientIp, allowRequest, notifyInviteRequest } from './invite-requests'
 
 // ── Headless Magiloom server ────────────────────────────────────────────────────
 // The desktop app's src/main/index.ts, minus Electron. It hosts the game
@@ -48,6 +49,10 @@ const server: ServerContext = { map, ports, hub, dataDir: DATA_DIR, get accounts
 // and the gateway's account-keyed sessions only activate with this flag on. Off by
 // default, so nothing here is exposed until we deliberately ship + gate the feature.
 const ACCOUNTS_ENABLED = process.env['MAGILOOM_ACCOUNTS_ENABLED'] === '1'
+// Signups are invite-only unless this is set: /auth/register only accepts emails on
+// the invite list (managed from /admin) or the admin/pro allowlists. Existing
+// accounts sign in as before either way.
+const OPEN_SIGNUPS = process.env['MAGILOOM_OPEN_SIGNUPS'] === '1'
 // Admin metrics dashboard (/admin + /admin/stats). Gated two ways, both off by
 // default so the whole surface 404s until one is configured:
 //   • MAGILOOM_ADMIN_EMAILS — the preferred gate: sign in with a Magiloom account
@@ -206,7 +211,8 @@ const httpServer = createServer((req, res) => {
   // character names — for the operator's eyes only).
   if (url.pathname === '/admin' || url.pathname === '/admin/login' ||
       url.pathname === '/admin/stats' || url.pathname === '/admin/prune' ||
-      url.pathname === '/admin/lootify' || url.pathname === '/admin/lich-check') {
+      url.pathname === '/admin/lootify' || url.pathname === '/admin/lich-check' ||
+      url.pathname === '/admin/invites') {
     if (!ADMIN_ENABLED) { res.writeHead(404, cors); res.end(); return }
     const json = (code: number, body: unknown) => {
       res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(body))
@@ -268,6 +274,23 @@ const httpServer = createServer((req, res) => {
       return
     }
 
+    // Invite list: { email, action: 'add' | 'remove' | 'approve' | 'decline' } — the
+    // last two act on a pending request. Answers with the updated list.
+    if (url.pathname === '/admin/invites' && req.method === 'POST') {
+      if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
+      readJson(req).then((b) => {
+        const { email, action } = b as { email?: string; action?: string }
+        if (action === 'remove') accounts.removeInvite(email ?? '')
+        else if (action === 'decline') accounts.declineRequest(email ?? '')
+        else if (action === 'add' || action === 'approve') {
+          const err = action === 'add' ? accounts.addInvite(email ?? '') : accounts.approveRequest(email ?? '')
+          if (err) { json(400, { ok: false, error: err }); return }
+        } else { json(400, { ok: false, error: 'Unknown action.' }); return }
+        json(200, { ok: true, inviteOnly: !OPEN_SIGNUPS, ...accounts.inviteSummary() })
+      }).catch(() => json(400, { ok: false, error: 'Bad request.' }))
+      return
+    }
+
     // Run the Lich release check now instead of at 10:00.
     if (url.pathname === '/admin/lich-check' && req.method === 'POST') {
       if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
@@ -293,6 +316,8 @@ const httpServer = createServer((req, res) => {
         lootify:        lootifyStatus(),
         // The Lich bump schedule: pending PR + merge time, last check/merge dispatch.
         lichUpdate:     lichUpdateStatus(),
+        // Who may sign up, and which invites have been used.
+        invites:        { inviteOnly: !OPEN_SIGNUPS, ...accounts.inviteSummary() },
         ...snap,
       })
       return
@@ -316,9 +341,34 @@ const httpServer = createServer((req, res) => {
     const json = (code: number, body: unknown) => {
       res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(body))
     }
+    // Lets the sign-up form say up front that it's invite-only.
+    if (url.pathname === '/auth/signup-status' && req.method === 'GET') {
+      json(200, { ok: true, inviteOnly: !OPEN_SIGNUPS })
+      return
+    }
+    // Ask to be invited. Answered the same way whether the request was filed or the
+    // email was already invited/registered/pending, so it can't reveal who's in.
+    // `website` is a honeypot: real forms leave it empty, naive bots fill it.
+    if (url.pathname === '/auth/request-invite' && req.method === 'POST') {
+      if (!allowRequest(clientIp(req))) { json(429, { ok: false, error: 'Too many requests. Try again later.' }); return }
+      readJson(req).then((b) => {
+        const { email, note, website } = b as { email?: string; note?: string; website?: string }
+        if (website) { json(200, { ok: true }); return }
+        const r = accounts.requestInvite(email ?? '', note ?? '')
+        if (r === 'invalid') { json(400, { ok: false, error: 'Enter a valid email address.' }); return }
+        if (r === 'full')    { json(503, { ok: false, error: 'Requests are closed for now. Try again later.' }); return }
+        if (r === 'filed') notifyInviteRequest((email ?? '').trim().toLowerCase(), (note ?? '').trim().slice(0, 200))
+        json(200, { ok: true })
+      }).catch(() => json(400, { ok: false, error: 'Bad request.' }))
+      return
+    }
     if (url.pathname === '/auth/register' && req.method === 'POST') {
       readJson(req).then((b) => {
         const { email, password } = b as { email?: string; password?: string }
+        if (!OPEN_SIGNUPS && !accounts.canRegister(email ?? '')) {
+          json(403, { ok: false, inviteOnly: true, error: 'Lantern is invite-only right now. Reach out to request access.' })
+          return
+        }
         const r = accounts.register(email ?? '', password ?? '')
         json(r.ok ? 201 : 400, r)
       }).catch(() => json(400, { ok: false, error: 'Bad request.' }))

@@ -101,6 +101,11 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   .card-h{display:flex;align-items:center;gap:12px}
   .prune-btn,.act-btn{margin-left:auto;background:none;border:1px solid var(--border-hi);border-radius:6px;color:var(--muted);padding:4px 10px;font:inherit;font-size:11px;text-transform:none;letter-spacing:0;cursor:pointer}
   .prune-btn:hover,.act-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .inv-add{display:flex;gap:8px;padding:14px 18px;border-bottom:1px solid var(--border)}
+  .inv-add input{flex:1;background:var(--panel);border:1px solid var(--border-hi);border-radius:6px;padding:7px 10px;color:var(--bright);font-family:'JetBrains Mono',monospace;font-size:13px}
+  .inv-add input:focus{outline:none;border-color:var(--accent)}
+  .inv-add .act-btn{margin-left:0}
+  .inv-row td:last-child{text-align:right}
   .prune-btn:disabled,.act-btn:disabled{opacity:.5;cursor:default}
   .prune-btn.confirm{border-color:var(--red);color:var(--red)}
   .prune-msg{font-size:11px;color:var(--dim);text-transform:none;letter-spacing:0;font-weight:400}
@@ -194,6 +199,24 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     </div>
     <div id="lu-rows" class="loot-rows"></div>
     <div id="lu-err" class="loot-err"></div>
+  </div>
+
+  <div class="card" id="inv-card" style="margin-bottom:24px">
+    <div class="card-h">Signups · <span id="inv-mode">–</span>
+      <span id="inv-msg" class="prune-msg" style="margin-left:auto"></span>
+    </div>
+    <div class="inv-add">
+      <input id="inv-email" type="email" placeholder="Invite an email…" autocomplete="off" />
+      <button id="inv-btn" class="act-btn">Invite</button>
+    </div>
+    <table id="req-table" style="display:none">
+      <thead><tr><th>Requested</th><th>Note</th><th></th></tr></thead>
+      <tbody id="req-rows"></tbody>
+    </table>
+    <table>
+      <thead><tr><th>Invited</th><th>Status</th><th></th></tr></thead>
+      <tbody id="inv-rows"></tbody>
+    </table>
   </div>
 
   <div class="card">
@@ -362,6 +385,29 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     if(!hold.disabled) hold.textContent = hold.dataset.hold === '1' ? 'Hold' : 'Resume';
   }
 
+  function renderInvites(v){
+    if(!v) return;
+    var pending = (v.requests || []).length;
+    document.getElementById('inv-mode').textContent =
+      (v.inviteOnly ? 'invite-only' : 'open') + ' · ' + v.accounts + ' account' + (v.accounts === 1 ? '' : 's')
+      + (pending ? ' · ' + pending + ' request' + (pending === 1 ? '' : 's') : '');
+    var reqs = v.requests || [];
+    document.getElementById('req-table').style.display = reqs.length ? '' : 'none';
+    document.getElementById('req-rows').innerHTML = reqs.map(function(r){
+      return '<tr class="inv-row"><td><span class="char">'+esc(r.email)+'</span><br><span style="color:var(--dim);font-size:12px">'+fmtDur(Date.now()-r.at)+' ago</span></td>'
+        + '<td>'+(r.note ? esc(r.note) : '<span style="color:var(--dim)">—</span>')+'</td>'
+        + '<td><button class="act-btn" data-approve="'+esc(r.email)+'">Approve</button> '
+        + '<button class="act-btn" data-decline="'+esc(r.email)+'">Decline</button></td></tr>';
+    }).join('');
+    var rows = document.getElementById('inv-rows');
+    if(!v.invites.length){ rows.innerHTML='<tr><td colspan="3" class="empty">No invites yet.</td></tr>'; return; }
+    rows.innerHTML = v.invites.map(function(i){
+      return '<tr class="inv-row"><td><span class="char">'+esc(i.email)+'</span></td>'
+        + '<td>'+(i.registered ? '<span class="dot on"></span>signed up' : '<span class="dot off"></span>not yet')+'</td>'
+        + '<td><button class="act-btn" data-remove="'+esc(i.email)+'">Remove</button></td></tr>';
+    }).join('');
+  }
+
   function render(d){
     document.getElementById('t-online').textContent = d.online;
     document.getElementById('t-playing').textContent = d.playing;
@@ -373,6 +419,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     renderDisk(d.disk);
     renderLootify(d.lootify);
     renderLichUpdate(d.lichUpdate);
+    renderInvites(d.invites);
     var st = document.getElementById('status');
     st.className='status'; st.innerHTML='live · <b>updated ' + new Date().toLocaleTimeString() + '</b>';
 
@@ -453,6 +500,35 @@ export const ADMIN_HTML = `<!DOCTYPE html>
         .then(function(d){ msg.textContent = d.ok ? (on ? 'held' : 'rescheduled') : (d.error || 'failed'); })
         .catch(function(){ msg.textContent = 'failed'; })
         .then(function(){ hold.disabled = false; poll(); });
+    };
+  })();
+
+  (function wireInvites(){
+    var input = document.getElementById('inv-email'), btn = document.getElementById('inv-btn'), msg = document.getElementById('inv-msg');
+    var send = function(email, action){
+      msg.textContent = '';
+      return fetch('/admin/invites', { method:'POST', body: JSON.stringify({ email: email, action: action }),
+        headers:{ 'Authorization':'Bearer '+localStorage.getItem(TOKEN_LS), 'Content-Type':'application/json' } })
+        .then(function(r){ return r.json(); })
+        .then(function(d){ if(d.ok){ renderInvites(d); } else { msg.textContent = d.error || 'failed'; } return d; })
+        .catch(function(){ msg.textContent = 'failed'; return { ok:false }; });
+    };
+    var add = function(){
+      var email = input.value.trim(); if(!email) return;
+      btn.disabled = true;
+      send(email, 'add').then(function(d){ if(d.ok){ input.value=''; msg.textContent = 'invited ' + email; } btn.disabled = false; });
+    };
+    btn.onclick = add;
+    input.onkeydown = function(e){ if(e.key === 'Enter') add(); };
+    document.getElementById('inv-rows').onclick = function(e){
+      var email = e.target && e.target.getAttribute && e.target.getAttribute('data-remove');
+      if(email) send(email, 'remove');
+    };
+    document.getElementById('req-rows').onclick = function(e){
+      var t = e.target; if(!t || !t.getAttribute) return;
+      var ok = t.getAttribute('data-approve'), no = t.getAttribute('data-decline');
+      if(ok) send(ok, 'approve').then(function(d){ if(d.ok) msg.textContent = 'invited ' + ok; });
+      else if(no) send(no, 'decline');
     };
   })();
 

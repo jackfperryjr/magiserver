@@ -47,12 +47,36 @@ interface Persisted {
   accounts:    Record<string, Account>   // id    → account
   emailIndex:  Record<string, string>    // email → id
   tokens:      Record<string, string>    // token → id
+  // Emails allowed to create an account while signups are invite-only. Managed from
+  // /admin; an email stays listed after it registers, so the list doubles as a
+  // record of who was let in.
+  invites:     string[]
+  // People asking to be let in, from the sign-up form. Approving one moves the email
+  // onto `invites`; declining just drops it.
+  requests:    InviteRequest[]
 }
+
+export interface InviteRequest { email: string; note: string; at: number }
+
+const MAX_PENDING_REQUESTS = 100
+const MAX_NOTE_CHARS = 200
+
+/** What /admin shows for the invite list: each invited email and whether it has
+ *  registered yet, plus how many accounts exist in all. */
+export interface InviteSummary {
+  invites:  { email: string; registered: boolean }[]
+  requests: InviteRequest[]
+  accounts: number
+}
+
+/** Why a request wasn't filed, or 'filed'/'already' (both answered the same way to the
+ *  requester, so the form can't be used to probe who has been invited). */
+export type RequestOutcome = 'filed' | 'already' | 'invalid' | 'full'
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 export class AccountStore {
-  private data: Persisted = { accounts: {}, emailIndex: {}, tokens: {} }
+  private data: Persisted = { accounts: {}, emailIndex: {}, tokens: {}, invites: [], requests: [] }
   private readonly file: string
   // Emails that are treated as 'paid' regardless of stored tier — a test/allowlist
   // override (MAGILOOM_PRO_EMAILS) so we can grant pro without a billing flow yet.
@@ -76,6 +100,8 @@ export class AccountStore {
           accounts:   parsed.accounts   ?? {},
           emailIndex: parsed.emailIndex ?? {},
           tokens:     parsed.tokens     ?? {},
+          invites:    parsed.invites    ?? [],
+          requests:   parsed.requests   ?? [],
         }
       }
     } catch { /* start empty on a corrupt/absent file */ }
@@ -130,6 +156,68 @@ export class AccountStore {
    *  "wrong password" apart from "first-time claim" without leaking either. */
   hasEmail(email: string): boolean {
     return !!this.data.emailIndex[email.trim().toLowerCase()]
+  }
+
+  // ── Invites ──────────────────────────────────────────────────────────────────
+  /** May this email create an account while signups are invite-only? Invited, or an
+   *  admin / pro allowlisted email (those are configured by the operator already). */
+  canRegister(email: string): boolean {
+    const norm = email.trim().toLowerCase()
+    return this.data.invites.includes(norm) || this.adminEmails.has(norm) || this.proEmails.has(norm)
+  }
+
+  /** Add an email to the invite list. Returns the error, or null when it was added
+   *  (or was already there). */
+  addInvite(email: string): string | null {
+    const norm = email.trim().toLowerCase()
+    if (!EMAIL_RE.test(norm)) return 'Enter a valid email address.'
+    if (!this.data.invites.includes(norm)) { this.data.invites.push(norm); this.save() }
+    return null
+  }
+
+  /** Withdraw an invite. An account already created with it is left alone. */
+  removeInvite(email: string): void {
+    const norm = email.trim().toLowerCase()
+    const next = this.data.invites.filter(e => e !== norm)
+    if (next.length !== this.data.invites.length) { this.data.invites = next; this.save() }
+  }
+
+  /** File a request to be invited. A repeat, or an email that's already invited or
+   *  registered, is 'already' and changes nothing. */
+  requestInvite(email: string, note: string): RequestOutcome {
+    const norm = email.trim().toLowerCase()
+    if (!EMAIL_RE.test(norm)) return 'invalid'
+    if (this.canRegister(norm) || this.data.emailIndex[norm] ||
+        this.data.requests.some(r => r.email === norm)) return 'already'
+    if (this.data.requests.length >= MAX_PENDING_REQUESTS) return 'full'
+    const clean = note.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, MAX_NOTE_CHARS)
+    this.data.requests.push({ email: norm, note: clean, at: Date.now() })
+    this.save()
+    return 'filed'
+  }
+
+  /** Approve: invite the email and clear its request. */
+  approveRequest(email: string): string | null {
+    const norm = email.trim().toLowerCase()
+    const err = this.addInvite(norm)
+    if (err) return err
+    this.dropRequest(norm)
+    return null
+  }
+
+  declineRequest(email: string): void { this.dropRequest(email.trim().toLowerCase()) }
+
+  private dropRequest(norm: string): void {
+    const next = this.data.requests.filter(r => r.email !== norm)
+    if (next.length !== this.data.requests.length) { this.data.requests = next; this.save() }
+  }
+
+  inviteSummary(): InviteSummary {
+    return {
+      invites:  this.data.invites.map(email => ({ email, registered: !!this.data.emailIndex[email] })),
+      requests: [...this.data.requests],
+      accounts: Object.keys(this.data.accounts).length,
+    }
   }
 
   // ── Public API ───────────────────────────────────────────────────────────────
