@@ -23,6 +23,8 @@ import type { AccountStore } from './accounts'
 import { listFiles, readFile, writeFile, deleteFile } from './lich-files'
 import type { ProfileSyncStatus } from './lib/profile-sync-store'
 import { notify } from './push'
+import { ActionPromptWatch, type ShownPrompt } from './action-prompt-watch'
+import { notify as notifyDiscord, discordConfigured } from './discord-notify'
 import { checkLichUpdate } from './lib/lich-version'
 
 // Open Lich version-bump PRs (opened nightly by lich-update-check.yml).
@@ -61,6 +63,7 @@ export class Session {
   private readonly lichMgr  = new LichManager()
   private readonly cmdEngine: CmdScriptEngine
   private readonly triggers: TriggerEngine
+  private readonly prompts: ActionPromptWatch
   private readonly lichLogBuffer: string[] = []
   // Per-session (not per-user): logging is a per-character setting and one user can
   // play several characters concurrently. Writes into this user's shared logs/ dir.
@@ -122,10 +125,38 @@ export class Session {
           charName:   this.charName,
         }
       },
-      (cmd) => { this.gameConn.send(cmd); this.emit('game:sent', cmd) },
+      (cmd) => { this.prompts.command(cmd); this.gameConn.send(cmd); this.emit('game:sent', cmd) },
       { userId: this.user.userId, autoRunCommandTriggers: false },
     )
+    this.prompts = new ActionPromptWatch({
+      config: () => {
+        const all = s.getAll() as unknown as { actionPrompts?: { enabled?: boolean }; actionPromptIgnores?: string[] }
+        return { enabled: all.actionPrompts?.enabled !== false, ignores: all.actionPromptIgnores ?? [] }
+      },
+      show:     (p) => this.emit('action-prompt:show', p),
+      clear:    (key) => this.emit('action-prompt:clear', key),
+      alert:    (p) => this.alertActionPrompt(p),
+      attached: () => this.hasClients(),
+    })
     this.wireEvents()
+  }
+
+  /** Reach the player away from the app about a game prompt: Web Push to their
+   *  devices, and Discord when they've switched it on (operators only: the webhook
+   *  is the server operator's own channel). */
+  private alertActionPrompt(p: ShownPrompt): void {
+    const all = this.user.settings.getAll() as unknown as { push?: PushConfig & { actionPrompt?: boolean }; actionPrompts?: { discord?: boolean } }
+    const who = this.charName || 'Your character'
+    const title = p.stillRepeating ? `${who}: the game is still asking`
+      : p.escalating ? `${who}: the game keeps asking` : `${who}: the game is asking for a reply`
+    if (all.push?.enabled && all.push.actionPrompt !== false) {
+      void notify({ title, body: `${p.text}\nReply: ${p.command}`, tag: 'action-prompt' }, this.user.userId)
+    }
+    if (all.actionPrompts?.discord && this.isAdmin()) {
+      const plain = (t: string) => t.replace(/[`*_~|>\\]/g, '')
+      const seen = p.seen > 1 ? ` (seen ${p.seen}×)` : ''
+      notifyDiscord(`⚠️ **${plain(title)}**${seen}\n> ${plain(p.text)}\nReply: \`${plain(p.command)}\``)
+    }
   }
 
   /** Point the log at `charName` and resolve that character's logging flag. */
@@ -152,7 +183,7 @@ export class Session {
     this.lichMgr.on('ready',  (port: number) =>
       this.lichLog('[lich] Lich ready on port ' + port + ' -- ;commands route through main connection'))
 
-    this.cmdEngine.on('send',   (cmd: string)   => { this.gameConn.send(cmd); this.emit('game:sent', cmd) })
+    this.cmdEngine.on('send',   (cmd: string)   => { this.prompts.command(cmd); this.gameConn.send(cmd); this.emit('game:sent', cmd) })
     this.cmdEngine.on('echo',   (text: string)  => this.emit('script:output', text))
     this.cmdEngine.on('status', (info: unknown) => this.emit('script:status', info))
     this.cmdEngine.on('error',  (msg: string)   => { this.lichLog('[script] ' + msg); this.emit('script:output', msg) })
@@ -170,7 +201,7 @@ export class Session {
     this.charGen.on('closed',    ()          => this.emit('chargen:closed'))
 
     this.gameConn.on('log',          (l: string) => this.lichLog('[game] ' + l))
-    this.gameConn.on('connected',    () => { this.lichLog('[game] Connected'); this.emit('game:connected'); this.syncPresence() })
+    this.gameConn.on('connected',    () => { this.prompts.connected(); this.lichLog('[game] Connected'); this.emit('game:connected'); this.syncPresence() })
     // Any drop — link death, a /quit in game, Lich exiting under us — ends the whole
     // session, not just the socket, so Lich and its pooled port are released for the
     // next connect. endSession() emits 'game:disconnected' and syncs presence, and is
@@ -191,6 +222,7 @@ export class Session {
       this.emit('game:data', r)
       this.cmdEngine.feed(r)
       this.triggers.feed(r)   // server-side alert eval → push
+      this.prompts.feed(r)    // action prompts → attached clients, push, Discord
       log.write(r)   // text log + structured sidecar; no-ops when logging is off
       if (!this.lichReadyDetected) {
         const charMatch = /<app[^>]+char=["']([^"']+)["']/.exec(r)
@@ -243,6 +275,10 @@ export class Session {
       if (chunk && !seen.has(chunk)) { seen.add(chunk); emit('game:data', chunk, true) }
     }
     if (replayOutput) for (const r of this.recentOutput) emit('game:data', r, true)
+    // An unanswered prompt — typically the one a push notification was just tapped
+    // for — opens in the attaching client.
+    const pending = this.prompts.pendingPrompt()
+    if (pending) emit('action-prompt:show', pending)
     return () => { this.clients.delete(emit) }
   }
 
@@ -456,6 +492,13 @@ export class Session {
 
       // game
       case 'game:get-status': return this.gameConn.getStatus()
+
+      // action prompts (see action-prompt-watch.ts)
+      case 'action-prompt:resolve':
+        this.prompts.resolve(a[0] as string, a[1] as 'sent' | 'dismissed' | 'not-a-prompt')
+        return
+      // Discord is offered only to operators, and only once a webhook is set.
+      case 'action-prompt:caps': return { discord: this.isAdmin() && discordConfigured() }
       // The character this session is ACTUALLY connected as — the authoritative
       // identity a resuming web client must trust over its own saved settings (a
       // reload can't be told which of several characters this conn is running, and
@@ -463,6 +506,7 @@ export class Session {
       case 'game:get-char':   return this.charName
       case 'game:disconnect': return this.endSession()
       case 'game:send': {
+        this.prompts.command(a[0] as string)
         this.gameConn.send(a[0] as string)
         this.emit('game:sent', a[0] as string)
         return
