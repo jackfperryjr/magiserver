@@ -1,3 +1,4 @@
+import { notify, adminLink, when } from './discord-notify'
 import { join } from 'path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { resolveGitHubAuth, dispatchWorkflow, githubRequest, type GitHubAuth } from './lib/github-app'
@@ -211,6 +212,9 @@ async function poll(): Promise<void> {
       const p = state.pending
       if (p && (!before || before.mergeAt !== p.mergeAt || before.phase !== p.phase)) {
         log(`#${p.pr} ${p.title}: ${p.phase}${p.phase === 'scheduled' ? ` for ${new Date(p.mergeAt).toISOString()}` : ''}`)
+        if (p.phase === 'scheduled' && (!before || before.pr !== p.pr)) {
+          notify(`🏮 **Lich update ready:** #${p.pr} ${p.title}. Merging ${when(p.mergeAt, TZ)}, which restarts the server. ${adminLink('Hold it in /admin')}`)
+        }
       } else if (!p && before) {
         log(`#${before.pr} no longer pending`)
       }
@@ -242,6 +246,7 @@ async function runCheck(reason: string): Promise<Outcome> {
   const error = await withRetry('check dispatch', () => dispatchWorkflow(auth!, REPO, CHECK_WORKFLOW, REF))
   state.lastCheck = { at: Date.now(), ok: !error, error }
   saveState()
+  if (error) notify(`⚠️ **Lich release check failed** to dispatch: ${error}. ${adminLink('Check now from /admin')}`)
   if (!error) {
     log(`dispatched ${CHECK_WORKFLOW} (${reason})`)
     // The workflow builds and smoke-tests an image before it opens anything, which
@@ -267,9 +272,11 @@ async function runMerge(): Promise<void> {
     if (!error) {
       state.pending = { ...p, phase: 'merging', mergingSince: Date.now() }
       log(`dispatched ${MERGE_WORKFLOW} for #${p.pr} @ ${p.sha.slice(0, 7)}`)
+      notify(`🏮 **Merging Lich update** #${p.pr} ${p.title}. The server restarts once it deploys.`)
     } else {
       state.pending = { ...p, mergeAt: slotFor(Date.now()) }
       log(`#${p.pr} moved to ${new Date(state.pending.mergeAt).toISOString()} after a failed dispatch`)
+      notify(`⚠️ **Lich merge failed** to dispatch for #${p.pr}: ${error}. Moved to ${when(state.pending.mergeAt, TZ)}. ${adminLink('See /admin')}`)
     }
     saveState()
   } finally {

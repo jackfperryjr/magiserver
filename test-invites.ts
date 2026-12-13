@@ -7,6 +7,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { AccountStore } from './src/accounts'
 import { allowRequest } from './src/invite-requests'
+import { adminUrl, classifyBoot } from './src/discord-notify'
 
 let failures = 0
 function check(label: string, cond: boolean): void {
@@ -72,6 +73,19 @@ try {
   for (let i = 0; i < 7; i++) if (allowRequest('203.0.113.9', t0 + i)) allowed++
   check('five requests an hour per address', allowed === 5)
   check('another address is unaffected', allowRequest('203.0.113.10', t0))
+  // The /admin link in the Discord message.
+  delete process.env['MAGILOOM_PUBLIC_URL']; delete process.env['RAILWAY_PUBLIC_DOMAIN']
+  check('no public URL known → no link', adminUrl() === '')
+  process.env['RAILWAY_PUBLIC_DOMAIN'] = 'magiserver.up.railway.app'
+  check('Railway domain → https link', adminUrl() === 'https://magiserver.up.railway.app/admin')
+  process.env['MAGILOOM_PUBLIC_URL'] = 'https://example.com/'
+  check('explicit URL wins, trailing slash trimmed', adminUrl() === 'https://example.com/admin')
+  delete process.env['MAGILOOM_PUBLIC_URL']; delete process.env['RAILWAY_PUBLIC_DOMAIN']
+
+  check('first boot', classifyBoot(null, 'abc') === 'first')
+  check('new commit = deploy', classifyBoot('abc', 'def') === 'deploy')
+  check('same commit = restart', classifyBoot('abc', 'abc') === 'restart')
+
   check('the allowance comes back after an hour', allowRequest('203.0.113.9', t0 + 60 * 60_000 + 10))
 } finally {
   rmSync(dir, { recursive: true, force: true })

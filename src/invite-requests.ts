@@ -1,3 +1,4 @@
+import { notify, adminLink } from './discord-notify'
 import type { IncomingMessage } from 'http'
 
 // ── Invite requests: rate limit + Discord notification ──────────────────────────
@@ -29,17 +30,7 @@ export function allowRequest(ip: string, now = Date.now()): boolean {
   return true
 }
 
-/** Post a new request to the operator's Discord channel, if a webhook is configured
- *  (MAGILOOM_INVITE_WEBHOOK). Fire-and-forget: a Discord outage must not fail the
- *  request, which is already saved and visible in /admin. */
+/** Post a new request to the operator's Discord channel (see discord-notify.ts). */
 export function notifyInviteRequest(email: string, note: string): void {
-  const url = process.env['MAGILOOM_INVITE_WEBHOOK']
-  if (!url) return
-  const content = `**New invite request:** ${email}` + (note ? `\n> ${note}` : '') + `\nApprove or decline in /admin.`
-  fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // allowed_mentions: none — the note is user-written and must not be able to @everyone.
-    body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-  }).catch(() => { /* logged nowhere on purpose: the request itself succeeded */ })
+  notify(`📨 **New invite request:** ${email}` + (note ? `\n> ${note}` : '') + `\n${adminLink('Approve or decline in /admin')}`)
 }
