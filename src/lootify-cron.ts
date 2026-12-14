@@ -1,3 +1,4 @@
+import { notify, adminLink } from './discord-notify'
 import { join } from 'path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { resolveGitHubAuth, dispatchWorkflow, type GitHubAuth } from './lib/github-app'
@@ -135,6 +136,7 @@ async function fire(reason: string, attempt = 0): Promise<void> {
       retryTimer.unref()
     } else {
       log(`dispatch failed permanently: ${message}`)
+      notify(`⚠️ **Lootify dispatch failed** after retries: ${message}. ${adminLink('Run it again from /admin')}`)
     }
   }
 }

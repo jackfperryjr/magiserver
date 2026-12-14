@@ -12,7 +12,7 @@ import { LogStore } from './lib/log-store'
 import { listLichLogs, readLichLog } from './lib/lich-log-store'
 import { pruneAllUsers } from './lib/lich-log-prune'
 import { effectiveLimits, resolveRetentionDays } from './lib/tiers'
-import { diskSnapshot, invalidateDiskCache } from './lib/disk-usage'
+import { diskSnapshot, invalidateDiskCache, volumeUsage } from './lib/disk-usage'
 import { userLichHome } from './lich-home'
 import { exportUserLichData } from './lib/user-export'
 import { handleProfileSyncPush } from './profile-sync-route'
@@ -25,6 +25,7 @@ import {
   setLichUpdateHold, triggerLichCheckNow,
 } from './lich-update-cron'
 import { clientIp, allowRequest, notifyInviteRequest } from './invite-requests'
+import { announceBoot, checkDisk } from './discord-notify'
 
 // ── Headless Magiloom server ────────────────────────────────────────────────────
 // The desktop app's src/main/index.ts, minus Electron. It hosts the game
@@ -502,6 +503,7 @@ function readJson(req: import('http').IncomingMessage): Promise<unknown> {
 gateway = attachGateway(httpServer, users, server, ACCOUNTS_ENABLED ? accounts : null)
 
 httpServer.listen(PORT, () => {
+  announceBoot(DATA_DIR)
   // eslint-disable-next-line no-console
   console.log(`[magiloom-server] listening on :${PORT}  (ws at /ws, data in ${DATA_DIR})`)
   if (!process.env['MAGILOOM_TOKEN']) {
@@ -544,6 +546,11 @@ function budgetForUser(userId: string): { maxAgeDays: number; maxBytes: number }
 }
 
 function runLogPrune(): void {
+  try {
+    // The prune cadence doubles as the disk check: warn before the volume fills.
+    const vol = volumeUsage(DATA_DIR)
+    checkDisk(vol?.pct, vol?.free)
+  } catch { /* statfs unsupported: /admin shows the same gap */ }
   try {
     const r = pruneAllUsers(DATA_DIR, budgetForUser)
     if (r.removed) {
