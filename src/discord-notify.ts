@@ -16,6 +16,10 @@ function webhook(): string {
   return (process.env['MAGILOOM_DISCORD_WEBHOOK'] || process.env['MAGILOOM_INVITE_WEBHOOK'] || '').trim()
 }
 
+/** Is a webhook set at all? (Lets a settings screen hide a Discord option that
+ *  could never send.) */
+export function discordConfigured(): boolean { return !!webhook() }
+
 /** This server's public /admin URL, for clickable links. MAGILOOM_PUBLIC_URL wins;
  *  otherwise Railway's own RAILWAY_PUBLIC_DOMAIN, which it sets for any service with
  *  a public domain. Empty when neither is known (a local server). */
