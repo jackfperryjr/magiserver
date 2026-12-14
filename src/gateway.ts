@@ -210,6 +210,7 @@ export function attachGateway(
       }
     }
     const session = live.session
+    session.setConn(key.slice(key.indexOf('|') + 1))   // re-set: adoption can re-key it
     const removeClient = session.addClient(emit, replay)
 
     ws.on('message', async (raw) => {

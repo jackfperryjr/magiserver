@@ -22,7 +22,7 @@ import { effectiveLimits, resolveRetentionDays, graceRemainingMs, type TierInfo,
 import type { AccountStore } from './accounts'
 import { listFiles, readFile, writeFile, deleteFile } from './lich-files'
 import type { ProfileSyncStatus } from './lib/profile-sync-store'
-import { notify } from './push'
+import { notify, isPushReady, subscriptionCount } from './push'
 import { ActionPromptWatch, type ShownPrompt } from './action-prompt-watch'
 import { notify as notifyDiscord, discordConfigured } from './discord-notify'
 import { checkLichUpdate } from './lib/lich-version'
@@ -141,16 +141,23 @@ export class Session {
     this.wireEvents()
   }
 
+  // This session's client id (the `conn` half of its gateway key). A game-prompt push
+  // carries it so tapping the push on another device can watch this session and
+  // answer there (the client's App.tsx).
+  private conn = ''
+  setConn(conn: string): void { this.conn = conn }
+
   /** Reach the player away from the app about a game prompt: Web Push to their
    *  devices, and Discord when they've switched it on (operators only: the webhook
    *  is the server operator's own channel). */
   private alertActionPrompt(p: ShownPrompt): void {
     const all = this.user.settings.getAll() as unknown as { push?: PushConfig & { actionPrompt?: boolean }; actionPrompts?: { discord?: boolean } }
     const who = this.charName || 'Your character'
-    const title = p.stillRepeating ? `${who}: the game is still asking`
+    const title = p.test ? 'Test: the game is asking for a reply' : p.stillRepeating ? `${who}: the game is still asking`
       : p.escalating ? `${who}: the game keeps asking` : `${who}: the game is asking for a reply`
     if (all.push?.enabled && all.push.actionPrompt !== false) {
-      void notify({ title, body: `${p.text}\nReply: ${p.command}`, tag: 'action-prompt' }, this.user.userId)
+      const url = this.conn ? `./?prompt=${encodeURIComponent(this.conn)}` : undefined
+      void notify({ title, body: `${p.text}\nReply: ${p.command}`, tag: 'action-prompt', url }, this.user.userId)
     }
     if (all.actionPrompts?.discord && this.isAdmin()) {
       const plain = (t: string) => t.replace(/[`*_~|>\\]/g, '')
@@ -499,6 +506,20 @@ export class Session {
         return
       // Discord is offered only to operators, and only once a webhook is set.
       case 'action-prompt:caps': return { discord: this.isAdmin() && discordConfigured() }
+      // Settings → "Send a test": a made-up prompt after a delay (time to lock the
+      // phone; a visible window swallows the push). Reports what it found.
+      case 'action-prompt:test': {
+        const delay = Math.min(Math.max(Number(a[0]) || 0, 0), 60_000)
+        const all = s.getAll() as unknown as { push?: PushConfig & { actionPrompt?: boolean }; actionPrompts?: { discord?: boolean } }
+        if (this.testTimer) clearTimeout(this.testTimer)
+        this.testTimer = setTimeout(() => { this.testTimer = null; this.prompts.test() }, delay)
+        return {
+          pushReady: isPushReady(),
+          devices:   subscriptionCount(this.user.userId),
+          pushOn:    !!all.push?.enabled && all.push.actionPrompt !== false,
+          discord:   !!all.actionPrompts?.discord && this.isAdmin() && discordConfigured(),
+        }
+      }
       // The character this session is ACTUALLY connected as — the authoritative
       // identity a resuming web client must trust over its own saved settings (a
       // reload can't be told which of several characters this conn is running, and
@@ -865,7 +886,10 @@ export class Session {
 
   /** Tear down per-session resources (mirrors window-all-closed for one window).
    *  Called by the gateway once the last client is gone and grace/keepalive expires. */
+  private testTimer: ReturnType<typeof setTimeout> | null = null
+
   dispose(): void {
+    if (this.testTimer) { clearTimeout(this.testTimer); this.testTimer = null }
     this.user.holdings.off('changed', this.onHoldingsChanged)
     this.user.profileSync.off('changed', this.onProfileSyncChanged)
     this.loginPassword = null

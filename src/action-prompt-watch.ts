@@ -16,7 +16,10 @@ import { PromptTracker, type PromptEvent } from './lib/action-prompt'
 
 export interface ShownPrompt extends PromptEvent {
   context: string[]   // the main-window lines just before it
+  test?:   boolean    // made up by Settings → "Send a test"; its Send goes nowhere
 }
+
+const TEST_KEY = 'lantern-test-prompt'
 
 export interface WatchHooks {
   /** Settings, read fresh for each candidate line. */
@@ -77,6 +80,20 @@ export class ActionPromptWatch {
     if (outcome === 'sent') this.tracker.markSent(key, now)
     if (this.pending?.key === key) this.pending = null
     this.hooks.clear(key)
+  }
+
+  /** A made-up prompt through the real path: shown, alerted (whoever is attached),
+   *  and offered again to a client that attaches, so tapping the push can be tried. */
+  test(now = Date.now()): void {
+    const p: ShownPrompt = {
+      key: TEST_KEY, command: 'respond', test: true,
+      text: 'This is a test from Lantern. A real prompt would appear here: "Type RESPOND to show you are here."',
+      seen: 1, level: 1, firstAt: now, lastAt: now,
+      overrode: false, escalating: false, stillRepeating: false, context: [],
+    }
+    this.pending = p
+    this.hooks.show(p)
+    this.hooks.alert(p)
   }
 
   /** The unanswered prompt a newly attached client should open with, if recent. */
