@@ -57,6 +57,13 @@ export function addSubscription(userId: string, sub: PushSubscription): void {
   persist()
 }
 
+/** How many devices are subscribed for this user (for the Settings push test). */
+export function subscriptionCount(userId: string): number {
+  let n = 0
+  for (const s of subs.values()) if (s.userId === userId) n++
+  return n
+}
+
 export function removeSubscription(endpoint: string): void {
   if (subs.delete(endpoint)) persist()
 }

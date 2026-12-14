@@ -136,5 +136,16 @@ const P = '<prompt time="1">&gt;</prompt>\n'
   check('two copies in one burst are one sighting', h.shown.length === 1 && h.shown[0].seen === 1)
 }
 
+{
+  // Settings → "Send a test": through the real path, whoever is attached.
+  const h = harness({ attached: true })
+  h.w.test(T0)
+  check('test prompt is shown and alerted even with a client attached',
+    h.shown.length === 1 && h.alerts.length === 1 && h.shown[0].test === true)
+  check('…and offered to a client that attaches (the tapped push)', h.w.pendingPrompt(T0 + 30_000)?.test === true)
+  h.w.resolve(h.shown[0].key, 'sent', T0 + 31_000)
+  check('…and answered like any other', h.w.pendingPrompt(T0 + 32_000) === null)
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nall passed')
 process.exit(failures ? 1 : 0)
