@@ -73,7 +73,7 @@ export function removeSubscription(endpoint: string): void {
  * one, all devices (server-wide broadcast). Prunes dead subscriptions.
  */
 export async function notify(
-  payload: { title: string; body: string; tag?: string },
+  payload: { title: string; body: string; tag?: string; url?: string },
   userId?: string,
 ): Promise<void> {
   if (!ready) return

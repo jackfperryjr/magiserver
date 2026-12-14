@@ -141,6 +141,12 @@ export class Session {
     this.wireEvents()
   }
 
+  // This session's client id (the `conn` half of its gateway key). A game-prompt push
+  // carries it so tapping the push on another device can watch this session and
+  // answer there (the client's App.tsx).
+  private conn = ''
+  setConn(conn: string): void { this.conn = conn }
+
   /** Reach the player away from the app about a game prompt: Web Push to their
    *  devices, and Discord when they've switched it on (operators only: the webhook
    *  is the server operator's own channel). */
@@ -150,7 +156,8 @@ export class Session {
     const title = p.test ? 'Test: the game is asking for a reply' : p.stillRepeating ? `${who}: the game is still asking`
       : p.escalating ? `${who}: the game keeps asking` : `${who}: the game is asking for a reply`
     if (all.push?.enabled && all.push.actionPrompt !== false) {
-      void notify({ title, body: `${p.text}\nReply: ${p.command}`, tag: 'action-prompt' }, this.user.userId)
+      const url = this.conn ? `./?prompt=${encodeURIComponent(this.conn)}` : undefined
+      void notify({ title, body: `${p.text}\nReply: ${p.command}`, tag: 'action-prompt', url }, this.user.userId)
     }
     if (all.actionPrompts?.discord && this.isAdmin()) {
       const plain = (t: string) => t.replace(/[`*_~|>\\]/g, '')
