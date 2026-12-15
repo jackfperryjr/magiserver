@@ -7,8 +7,13 @@
 //
 // Chunks can split anywhere, including inside a tag, so a partial tag and a
 // partial line carry over to the next feed.
+//
+// With `otherStreams`, text from other streams comes out too, as lines marked with
+// the stream's id, for a caller that still wants to see it.
 
-export type GameLine = { text: string; separator?: false } | { text: ''; separator: true }
+export type GameLine =
+  | { text: string; separator?: false; stream?: string }
+  | { text: ''; separator: true; stream?: undefined }
 
 // Elements whose whole content is not main-window text.
 const SKIP_CONTENT = new Set([
@@ -33,6 +38,12 @@ export class GameLineReader {
   private skip: string[] = []       // open SKIP_CONTENT elements
   private roomName = false          // inside <style id="roomName"/> … <style id=""/>
   private mono = false              // inside <output class="mono"/> … <output class=""/>
+  private streamLine = ''           // other-stream text so far (with otherStreams)
+  private readonly otherStreams: boolean
+
+  constructor(opts: { otherStreams?: boolean } = {}) {
+    this.otherStreams = !!opts.otherStreams
+  }
 
   feed(chunk: string): GameLine[] {
     const out: GameLine[] = []
@@ -55,17 +66,17 @@ export class GameLineReader {
         if (close) {
           const i = this.skip.lastIndexOf(name)
           if (i !== -1) this.skip.length = i
-          if (name === 'prompt') { this.flush(out); this.stream = null; out.push({ text: '', separator: true }) }
+          if (name === 'prompt') { this.flush(out); this.endStream(out); out.push({ text: '', separator: true }) }
         } else if (!selfClosing) {
           this.skip.push(name)
         } else if (name === 'prompt') {
-          this.flush(out); this.stream = null; out.push({ text: '', separator: true })
+          this.flush(out); this.endStream(out); out.push({ text: '', separator: true })
         }
         continue
       }
       switch (name) {
-        case 'pushstream': this.stream = attr(tok, 'id') || 'unknown'; break
-        case 'popstream':  this.stream = null; break
+        case 'pushstream': this.endStream(out); this.stream = attr(tok, 'id') || 'unknown'; break
+        case 'popstream':  this.endStream(out); break
         case 'style':      this.roomName = attr(tok, 'id') === 'roomName'; break
         case 'output':     this.mono = attr(tok, 'class') === 'mono'; break
       }
@@ -78,6 +89,13 @@ export class GameLineReader {
   }
 
   private text(raw: string, out: GameLine[]): void {
+    if (this.otherStreams && this.stream !== null && !this.skip.length && !this.roomName && !this.mono) {
+      if (raw.includes('\n')) this.flush(out)   // as below: ends any main text before it
+      const parts = decode(raw).split('\n')
+      this.streamLine += parts[0]
+      for (let i = 1; i < parts.length; i++) { this.flushStream(out); this.streamLine = parts[i] }
+      return
+    }
     if (this.hidden()) {
       // A newline still ends whatever main text came before the hidden span.
       if (raw.includes('\n')) this.flush(out)
@@ -86,6 +104,17 @@ export class GameLineReader {
     const parts = decode(raw).split('\n')
     this.line += parts[0]
     for (let i = 1; i < parts.length; i++) { this.flush(out); this.line = parts[i] }
+  }
+
+  private endStream(out: GameLine[]): void {
+    this.flushStream(out)
+    this.stream = null
+  }
+
+  private flushStream(out: GameLine[]): void {
+    const t = this.streamLine.replace(/\r/g, '')
+    this.streamLine = ''
+    if (t.trim() && this.stream !== null) out.push({ text: t, stream: this.stream })
   }
 
   private flush(out: GameLine[]): void {

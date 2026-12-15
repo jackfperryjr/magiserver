@@ -131,7 +131,7 @@ export class Session {
     this.prompts = new ActionPromptWatch({
       config: () => {
         const all = s.getAll() as unknown as { actionPrompts?: { enabled?: boolean }; actionPromptIgnores?: string[] }
-        return { enabled: all.actionPrompts?.enabled !== false, ignores: all.actionPromptIgnores ?? [] }
+        return { enabled: all.actionPrompts?.enabled !== false, ignores: all.actionPromptIgnores ?? [], self: this.charName }
       },
       show:     (p) => this.emit('action-prompt:show', p),
       clear:    (key) => this.emit('action-prompt:clear', key),
@@ -153,16 +153,20 @@ export class Session {
   private alertActionPrompt(p: ShownPrompt): void {
     const all = this.user.settings.getAll() as unknown as { push?: PushConfig & { actionPrompt?: boolean }; actionPrompts?: { discord?: boolean } }
     const who = this.charName || 'Your character'
-    const title = p.test ? 'Test: the game is asking for a reply' : p.stillRepeating ? `${who}: the game is still asking`
+    const title = p.test ? 'Test: the game is asking for a reply' : p.urgent ? `${who}: urgent message, reply needed`
+      : p.stillRepeating ? `${who}: the game is still asking`
       : p.escalating ? `${who}: the game keeps asking` : `${who}: the game is asking for a reply`
+    // Some prompts don't say what they want; then there's no reply to suggest.
+    const reply = p.command ? `\nReply: ${p.command}` : ''
     if (all.push?.enabled && all.push.actionPrompt !== false) {
       const url = this.conn ? `./?prompt=${encodeURIComponent(this.conn)}` : undefined
-      void notify({ title, body: `${p.text}\nReply: ${p.command}`, tag: 'action-prompt', url }, this.user.userId)
+      void notify({ title, body: `${p.text}${reply}`, tag: 'action-prompt', url }, this.user.userId)
     }
     if (all.actionPrompts?.discord && this.isAdmin()) {
       const plain = (t: string) => t.replace(/[`*_~|>\\]/g, '')
       const seen = p.seen > 1 ? ` (seen ${p.seen}×)` : ''
-      notifyDiscord(`⚠️ **${plain(title)}**${seen}\n> ${plain(p.text)}\nReply: \`${plain(p.command)}\``)
+      const discordReply = p.command ? `\nReply: \`${plain(p.command)}\`` : ''
+      notifyDiscord(`⚠️ **${plain(title)}**${seen}\n> ${plain(p.text)}${discordReply}`)
     }
   }
 
