@@ -1,0 +1,37 @@
+# Dependency updates. Security fixes arrive on their own as soon as an advisory is
+# published (repo setting: Dependabot security updates); this file adds weekly
+# version updates for the gateway's npm packages, the workflows' actions, and the
+# Docker base image. They're reviewed and merged by hand, like every change here.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Chicago
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Chicago
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The ruby base image (OS packages come with it). Lich itself is pinned by tag in
+  # the Dockerfile and has its own watcher, lich-update-check.yml.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Chicago

@@ -1,0 +1,59 @@
+name: Image scan
+
+# What npm audit can't see: the production image's OS packages (Debian under the
+# ruby base), Node itself (nodesource), and Lich's Ruby gems. Builds the image the
+# way Railway does and scans it with Trivy. Fixable HIGH/CRITICAL findings land in
+# the Security tab; the run doesn't fail, since most fixes come from a base-image
+# rebuild or a Dependabot bump, not from the PR that happens to be open.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 9 * * 1"   # Mondays
+  pull_request:
+    branches: [ main ]
+    paths: [ Dockerfile, package.json, package-lock.json, .github/workflows/image-scan.yml ]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build --pull -t magiserver:scan .
+
+      # Pinned to a commit, not a tag: this action's tags were hijacked in a
+      # 2026 supply-chain attack. ed142fd0… is v0.36.0. Dependabot keeps the pin current.
+      - name: Scan (report)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: magiserver:scan
+          format: sarif
+          output: trivy.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true   # SARIF otherwise ignores `severity`
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image
+
+      # The same findings as a table in the run log, for a quick read.
+      - name: Scan (summary)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: magiserver:scan
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          skip-setup-trivy: true
