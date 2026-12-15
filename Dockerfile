@@ -4,14 +4,14 @@
 # so this pins the base OS too. apt package names are unchanged on trixie.
 FROM ruby:4.0-slim-trixie
 
-# Node 20 + the C toolchain Lich's native gems (sqlite3, ffi) build against.
+# Node 24 (LTS) + the C toolchain Lich's native gems (sqlite3, ffi) build against.
 # The GTK/gobject-introspection headers are for Lich's gtk3 gem: Lich 5 preflights
 # gtk3 unconditionally, even under --without-frontend.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates git build-essential libsqlite3-dev libffi-dev \
       libssl-dev zlib1g-dev pkg-config libgtk-3-dev libgirepository1.0-dev \
       xvfb xauth \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
