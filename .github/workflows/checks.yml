@@ -6,8 +6,8 @@ name: Checks
 # Typecheck, tests, build. There is no linter here yet; this file is where it would
 # hang off once one exists.
 #
-# Node 20 matches production deliberately — the Dockerfile installs Node via
-# nodesource setup_20.x, so CI compiling under a different major would defeat the
+# Node 24 matches production deliberately — the Dockerfile installs Node via
+# nodesource setup_24.x, so CI compiling under a different major would defeat the
 # point of the build step. Keep these two in sync.
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
 
       - name: Install dependencies
