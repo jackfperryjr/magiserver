@@ -52,11 +52,11 @@ const texts = (ls: GameLine[]) => ls.filter(l => !l.separator).map(l => l.text)
 }
 
 // ── ActionPromptWatch ───────────────────────────────────────────────────────────
-function harness(opts: { attached?: boolean; ignores?: string[]; enabled?: boolean } = {}) {
+function harness(opts: { attached?: boolean; ignores?: string[]; enabled?: boolean; self?: string } = {}) {
   const shown: ShownPrompt[] = [], alerts: ShownPrompt[] = [], cleared: string[] = []
   const state = { attached: opts.attached ?? true }
   const w = new ActionPromptWatch({
-    config: () => ({ enabled: opts.enabled ?? true, ignores: opts.ignores ?? [] }),
+    config: () => ({ enabled: opts.enabled ?? true, ignores: opts.ignores ?? [], self: opts.self }),
     show: p => shown.push(p), clear: k => cleared.push(k), alert: p => alerts.push(p),
     attached: () => state.attached,
   })
@@ -134,6 +134,50 @@ const P = '<prompt time="1">&gt;</prompt>\n'
   const h = harness()
   h.w.feed(CHECK + CHECK + P, T0)
   check('two copies in one burst are one sighting', h.shown.length === 1 && h.shown[0].seen === 1)
+}
+
+{
+  // A nudge in prose, with what "it" is on the line before.
+  const NUDGE = 'A silly little bee is flying around your head.\nMaybe you should swat it.\n'
+  const h = harness({ attached: false })
+  h.w.feed(NUDGE + P, T0)
+  check('unprompted nudge → shown with the reply worked out', h.shown.length === 1 && h.shown[0].command === 'swat bee')
+  check('…and alerted when no window is open', h.alerts.length === 1)
+  const s = harness({ attached: false })
+  s.w.command('look', T0)
+  s.w.feed(NUDGE + P, T0 + 100)
+  check('the same text answering a command stays quiet', s.shown.length === 0)
+}
+
+{
+  // Speech aimed at the character by name, saying nothing to reply: still shown.
+  const h = harness({ attached: false, self: 'Refia' })
+  h.w.feed('A small rabbit hops up to you and asks, "Are you there, Refia?"\n' + P, T0)
+  check('a question by name → shown with an empty reply', h.shown.length === 1 && h.shown[0].command === '')
+  h.w.command('look', T0 + 1000)
+  check('…and an unrelated command does not answer it', h.w.pendingPrompt(T0 + 2000) !== null)
+}
+{
+  // A staff SEND: through ignores and a recent command, even on another stream.
+  const h = harness({ attached: true, ignores: ['[send] are you there?'] })
+  h.w.command('look', T0)
+  h.w.feed('<pushStream id="thoughts"/>[SEND] Are you there?\n' + P, T0 + 100)
+  check('SEND on another stream → shown, urgent, top level',
+    h.shown.length === 1 && h.shown[0].urgent && h.shown[0].level === 3)
+  check('…and alerted even with a window open', h.alerts.length === 1)
+  const q = harness()
+  q.w.feed('<pushStream id="thoughts"/>[General] Bob: you should swat it\n' + P, T0)
+  check('other-stream text that isn\'t a SEND is ignored', q.shown.length === 0)
+}
+{
+  const r = new GameLineReader({ otherStreams: true })
+  const out = r.feed('main one\n<pushStream id="logons"/> * Bob joins\n<prompt time="1">&gt;</prompt>\nmain two\n')
+  check('reader: other-stream lines come out marked, main lines unmarked',
+    JSON.stringify(out) === JSON.stringify([
+      { text: 'main one' }, { text: ' * Bob joins', stream: 'logons' }, { text: '', separator: true }, { text: 'main two' },
+    ]))
+  const plain = new GameLineReader().feed('<pushStream id="logons"/> * Bob joins\n<prompt time="1">&gt;</prompt>\n')
+  check('reader: without the option, other streams stay out', plain.length === 1 && plain[0].separator === true)
 }
 
 {

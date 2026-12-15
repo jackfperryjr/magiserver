@@ -1,5 +1,5 @@
 import { GameLineReader } from './lib/game-lines'
-import { PromptTracker, type PromptEvent } from './lib/action-prompt'
+import { PromptTracker, isUrgent, type PromptEvent } from './lib/action-prompt'
 
 // ── Action prompts, server side ──────────────────────────────────────────────────
 // The web app's detector for game lines that ask the character to type or say
@@ -22,8 +22,8 @@ export interface ShownPrompt extends PromptEvent {
 const TEST_KEY = 'lantern-test-prompt'
 
 export interface WatchHooks {
-  /** Settings, read fresh for each candidate line. */
-  config(): { enabled: boolean; ignores: string[] }
+  /** Settings, read fresh for each candidate line. `self` is the character's name. */
+  config(): { enabled: boolean; ignores: string[]; self?: string }
   /** Show (or update) the prompt in every attached client. */
   show(p: ShownPrompt): void
   /** Close it in every attached client: answered, or set aside, elsewhere. */
@@ -46,7 +46,7 @@ const CONTEXT_LINES = 6
 const SCRIPT_ECHO_RE = /^\s*\[[\w/.-]+\]>/
 
 export class ActionPromptWatch {
-  private reader = new GameLineReader()
+  private reader = new GameLineReader({ otherStreams: true })
   private tracker = new PromptTracker()
   private solicited = false
   private connectedAt = 0
@@ -59,7 +59,7 @@ export class ActionPromptWatch {
   /** The game connection came up: start the login quiet window, forget old state. */
   connected(now = Date.now()): void {
     this.connectedAt = now
-    this.reader = new GameLineReader()
+    this.reader = new GameLineReader({ otherStreams: true })
     this.tracker = new PromptTracker()
     this.solicited = false
     this.context = []
@@ -72,7 +72,7 @@ export class ActionPromptWatch {
   command(cmd: string, now = Date.now()): void {
     this.solicited = true
     const p = this.pending
-    if (p && cmd.trim().toLowerCase() === p.command.trim().toLowerCase()) this.resolve(p.key, 'sent', now)
+    if (p && p.command && cmd.trim().toLowerCase() === p.command.trim().toLowerCase()) this.resolve(p.key, 'sent', now)
   }
 
   /** A client answered or set aside the prompt. */
@@ -89,7 +89,7 @@ export class ActionPromptWatch {
       key: TEST_KEY, command: 'respond', test: true,
       text: 'This is a test from Lantern. A real prompt would appear here: "Type RESPOND to show you are here."',
       seen: 1, level: 1, firstAt: now, lastAt: now,
-      overrode: false, escalating: false, stillRepeating: false, context: [],
+      overrode: false, escalating: false, stillRepeating: false, urgent: false, context: [],
     }
     this.pending = p
     this.hooks.show(p)
@@ -105,6 +105,9 @@ export class ActionPromptWatch {
   feed(raw: string, now = Date.now()): void {
     for (const l of this.reader.feed(raw)) {
       if (l.separator) { this.solicited = false; continue }
+      // Another window's text (thoughts, logons, …) only matters if it's a staff
+      // SEND, which could come on any stream; it isn't main-window context.
+      if (l.stream) { if (isUrgent(l.text)) this.line(l.text, now); continue }
       if (SCRIPT_ECHO_RE.test(l.text)) this.solicited = true
       this.line(l.text, now)
       this.context.push(l.text)
@@ -116,6 +119,7 @@ export class ActionPromptWatch {
     const cfg = this.hooks.config()
     if (!cfg.enabled) return
     this.tracker.setIgnores(cfg.ignores)
+    this.tracker.setSelf(cfg.self ?? '')
     const quiet = now - this.connectedAt < LOGIN_QUIET_MS
     const ev = this.tracker.observe(text, now, quiet, this.solicited)
     if (!ev) return
@@ -124,8 +128,8 @@ export class ActionPromptWatch {
     this.hooks.show(p)
 
     // Away from the app, every prompt goes out; with the app open, only one that is
-    // speeding up (the open window may be on a desk nobody is sitting at).
-    if (this.hooks.attached() && !ev.escalating) return
+    // speeding up or urgent (the open window may be on a desk nobody is sitting at).
+    if (this.hooks.attached() && !ev.escalating && !ev.urgent) return
     const last = this.alerted.get(ev.key)
     if (last && now - last.at < ALERT_EVERY_MS && ev.level <= last.level) return
     this.alerted.set(ev.key, { at: now, level: ev.level })
