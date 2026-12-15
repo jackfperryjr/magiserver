@@ -64,6 +64,9 @@ export function userLichHome(baseDataDir: string, userId: string): string {
  */
 export function ensureUserScriptsDir(baseDataDir: string, userId: string): string {
   const home = userLichHome(baseDataDir, userId)
+  // The home itself first: its parents are the server's, so it can't be a planted
+  // link, and the escape check below needs it to exist to judge against.
+  mkdirSync(home, { recursive: true })
   for (const d of ['data', 'maps', 'logs', 'temp', 'backup',
                    'scripts', join('scripts', 'profiles'), join('scripts', 'custom')]) {
     assertInside(home, join(home, d))   // a dir swapped for a symlink is not followed

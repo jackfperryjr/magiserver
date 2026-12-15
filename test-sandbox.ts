@@ -17,6 +17,7 @@ import {
 } from './src/security-watch'
 import { readFile, writeFile } from './src/lich-files'
 import { readLichLog } from './src/lib/lich-log-store'
+import { ensureUserScriptsDir, writeLichEntry, userLichHome } from './src/lich-home'
 
 let failures = 0
 function check(label: string, cond: boolean): void {
@@ -63,6 +64,12 @@ try {
   check('uid is stable for an account', lichUidFor(data, 'acct-a') === a)
   check('uids persist (re-read from disk)', JSON.parse(readFileSync(join(data, 'lich-uids.json'), 'utf8')).users['acct-b'] === b)
   check('uid count', lichUidCount(data) === 2)
+
+  // ── a brand-new account (no home yet) must provision cleanly ──
+  check('fresh account: scripts dir is created', !throws(() => ensureUserScriptsDir(data, 'acct-new'))
+    && existsSync(join(userLichHome(data, 'acct-new'), 'scripts', 'profiles')))
+  check('fresh account: entry.yaml is written', !throws(() => writeLichEntry(userLichHome(data, 'acct-new'), 'acct', 'pw', 'Char'))
+    && existsSync(join(userLichHome(data, 'acct-new'), 'data', 'entry.yaml')))
 
   // ── symlink escapes ──
   const home = join(data, 'users', 'acct-a', 'lich')
