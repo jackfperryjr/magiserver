@@ -1,0 +1,42 @@
+name: Sandbox smoke
+
+# The Lich sandbox (src/lib/lich-sandbox.ts) runs each account's Lich under its own
+# uid with a scrubbed env. Only root can switch uid, so the unit tests can't cover the
+# part that could break a launch. This builds the production image and runs
+# scripts/sandbox-smoke.js inside it as root. The script launches Ruby exactly the way
+# LichManager does and checks two things: Bundler, GTK under xvfb and SQLite still work
+# as the sandbox uid, and that uid can't reach the server's env, the server's files,
+# another player's home, or the shared engine.
+#
+# It runs on any change that could move either side: the image (including every Lich
+# bump, which is a Dockerfile edit), or the sandbox code itself.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - Dockerfile
+      - package.json
+      - package-lock.json
+      - src/lib/lich-sandbox.ts
+      - src/lib/lich-manager.ts
+      - src/lich-home.ts
+      - scripts/sandbox-smoke.js
+      - .github/workflows/sandbox-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build --pull -t magiserver:smoke .
+
+      # Root, like Railway runs the container. The fake admin token is there so the
+      # script can prove it never reaches Lich's environment.
+      - name: Smoke test
+        run: docker run --rm -e MAGILOOM_ADMIN_TOKEN=smoke-secret magiserver:smoke node scripts/sandbox-smoke.js

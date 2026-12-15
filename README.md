@@ -139,6 +139,41 @@ and everything else are read-only and unreachable):
 `rel` is e.g. `profiles/Caerla-setup.yaml`; anything resolving outside the two
 editable dirs is rejected.
 
+### Lich sandbox
+
+Lich runs whatever Ruby a player gives it, so when the server runs as root on Linux
+(Railway does) each account's Lich is fenced in (`lib/lich-sandbox.ts`):
+
+- **Its own uid.** Allocated once per account (from 100000, kept in
+  `data/lich-uids.json`). Its home is chowned to that uid and set to 0700. There is
+  still ONE shared engine in `/opt/lich`, which these uids can read but not write.
+- **A scrubbed environment.** Lich gets `PATH`, locale and the Ruby/Gem/Bundler
+  variables, and nothing else: no `MAGILOOM_*`, no Railway secrets. Because it is a
+  different uid, it also can't read `/proc/<server>/environ`.
+- **Root-only server files.** The server sets umask 077 at boot and sweeps `/data` so
+  its own files are 0600. `/data`, `/data/users` and `/data/users/<id>` are 0711,
+  just enough for each uid to reach its own home.
+- **No symlink tricks.** Every server read, write or delete inside a home checks that
+  the real path stays inside it (`realInside`), and writes use `O_NOFOLLOW`. That way a
+  script can't swap `logs/` for a link to `/data` and read server files through the
+  server.
+
+**Kill switch:** set `MAGILOOM_LICH_ISOLATION=off` on Railway and redeploy (or
+restart). Lich then runs exactly as before: as root, with the server's env. No
+cleanup is needed in either direction. `/admin` → Security shows which mode is live.
+CI proves the root-only parts in the real image (`sandbox-smoke.yml` →
+`scripts/sandbox-smoke.js`).
+
+**Known gap:** the uids share a network namespace, so a script can still connect to
+another session's detachable-client port on 127.0.0.1. Closing that needs network
+namespaces, which Railway doesn't grant.
+
+`security-watch.ts` reports to the Discord webhook and to `/admin` → Security:
+- bursts of failed admin, account, sync-token or server-token attempts
+- a Lich that fails 3 times in 10 minutes for one account
+- **orphaned Lich processes**: a sandbox-uid process whose account has no live Lich.
+  It is reported on the first 5-minute sweep and killed on the next.
+
 ## Wire protocol
 
 WebSocket at `/ws`, JSON envelopes mirroring Electron IPC:

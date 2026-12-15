@@ -1,8 +1,9 @@
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { existsSync, readdirSync, rmdirSync, statSync, unlinkSync } from 'fs'
 import { listLichLogs, lichLogsDir, type LichLogEntry } from './lich-log-store'
 import { LogStore, eventName } from './log-store'
 import { userLichHome } from '../lich-home'
+import { realInside } from './lich-sandbox'
 
 // ── Lich session-log retention ──────────────────────────────────────────────────
 // Lich opens a fresh log pair every time it reconnects and never removes one, so a
@@ -137,7 +138,11 @@ export function pruneLichLogs(lichHome: string, opts: PruneOptions = {}): PruneR
   if (!dryRun) {
     for (const e of doomed) {
       try {
-        unlinkSync(join(root, ...e.path.split('/')))
+        const p = join(root, ...e.path.split('/'))
+        // A dir on the way could be a symlink the player's Lich planted (we're root;
+        // see lich-sandbox.ts). Leave such an entry rather than delete through it.
+        if (!realInside(root, dirname(p))) continue
+        unlinkSync(p)
         removed++
         bytes += e.size
       } catch { /* left in place; still counted against `remaining` below */ }
@@ -240,7 +245,7 @@ export function pruneLichMapData(lichHome: string, opts: { dryRun?: boolean } = 
   for (const game of safeList(dataDir)) {
     if (!/^(?:DR|GS)[A-Z]?$/.test(game)) continue
     const gameDir = join(dataDir, game)
-    if (!isDir(gameDir)) continue
+    if (!isDir(gameDir) || !realInside(lichHome, gameDir)) continue
 
     const maps: { name: string; size: number; mtime: number }[] = []
     for (const f of safeList(gameDir)) {

@@ -1,7 +1,8 @@
-import { join, resolve, sep } from 'path'
+import { dirname, join, resolve, sep } from 'path'
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync,
+  existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync,
 } from 'fs'
+import { assertInside, inheritOwner, realInside, writeInside } from './lib/lich-sandbox'
 
 // ── User-editable Lich files (path-jailed) ──────────────────────────────────────
 // The PWA edits/uploads a user's Lich setup through these. ONLY two dirs under the
@@ -31,6 +32,10 @@ function jail(scriptsDir: string, rel: string): string {
     return target === root || target.startsWith(root + sep)
   })
   if (!ok) throw new Error('Path not allowed: must be within profiles/ or custom/')
+  // …and must REALLY be there: profiles/ or custom/ could be a symlink planted by a
+  // script running as the player (lich-sandbox.ts). Judged against the home, which
+  // the player can't replace, not the scripts dir, which they can.
+  assertInside(dirname(resolve(scriptsDir)), target)
   return target
 }
 
@@ -39,7 +44,7 @@ export function listFiles(scriptsDir: string): LichFileEntry[] {
   const out: LichFileEntry[] = []
   for (const dir of ROOTS) {
     const abs = join(scriptsDir, dir)
-    if (!existsSync(abs)) continue
+    if (!existsSync(abs) || !realInside(dirname(resolve(scriptsDir)), abs)) continue
     for (const name of readdirSync(abs)) {
       try {
         const st = statSync(join(abs, name))
@@ -61,7 +66,10 @@ export function readFile(scriptsDir: string, rel: string): { path: string; conte
 export function writeFile(scriptsDir: string, rel: string, content: string): { path: string } {
   const abs = jail(scriptsDir, rel)
   mkdirSync(join(abs, '..'), { recursive: true })
-  writeFileSync(abs, content, 'utf8')
+  writeInside(dirname(resolve(scriptsDir)), abs, content, 0o644)
+  // Mid-session writes (profile sync, an upload) must stay readable by the user's
+  // sandboxed Lich, which owns scriptsDir once it has been launched.
+  inheritOwner(scriptsDir, abs)
   return { path: rel }
 }
 

@@ -17,6 +17,9 @@ import type { PortAllocator } from './port-allocator'
 import type { MessageHub } from './message-hub'
 import { TriggerEngine, DEFAULT_PUSH, type NotifRule, type PushConfig } from './trigger-engine'
 import { provisionLichHome, ensureUserScriptsDir, sharedLichRoot, writeLichEntry, userLichHome } from './lich-home'
+import { sandboxDecision, lichUidFor, handOverLichHome, lichEnv } from './lib/lich-sandbox'
+import type { LichDirs } from './lib/lich-manager'
+import { reportSecurityProblem } from './security-watch'
 import { listLichLogs, readLichLog, deleteLichLog } from './lib/lich-log-store'
 import { effectiveLimits, resolveRetentionDays, graceRemainingMs, type TierInfo, type TierState } from './lib/tiers'
 import type { AccountStore } from './accounts'
@@ -678,9 +681,7 @@ export class Session {
       this.loginPassword = null
       this.lichPort = this.server.ports.acquire()
       this.lichLog(`[sge] Launching Lich (headless mode, port ${this.lichPort}) for ${characterName}...`)
-      this.lichMgr.spawnHeadless(characterName, this.lichPort, home.lichRbw, {
-        home: home.home, lib: home.lib, scripts: home.scripts,
-      })
+      this.lichMgr.spawnHeadless(characterName, this.lichPort, home.lichRbw, this.lichDirs(home))
       this.lichLog(`[sge] Attaching to Lich detachable client on port ${this.lichPort}...`)
       this.gameConn.connect('127.0.0.1', this.lichPort)
       return { ok: true }
@@ -711,9 +712,7 @@ export class Session {
       }
       this.lichPort = port
       this.lichLog(`[sge] Launching Lich (frostbite mode, port ${this.lichPort}) for ${characterName}...`)
-      this.lichMgr.spawnOnly(key.host, key.port, home.lichRbw, this.lichPort, {
-        home: home.home, lib: home.lib, scripts: home.scripts,
-      })
+      this.lichMgr.spawnOnly(key.host, key.port, home.lichRbw, this.lichPort, this.lichDirs(home))
       this.lichLog(`[sge] Connecting to Lich on port ${this.lichPort}...`)
       this.gameConn.connectWithKey('127.0.0.1', this.lichPort, key.key)
       return { ok: true }
@@ -761,6 +760,27 @@ export class Session {
     this.loginPassword          = null
     this.charGen.connect(key.host, key.port, key.key)
     return { ok: true }
+  }
+
+  /**
+   * Launch dirs for this user's Lich, sandboxed when the server can (lich-sandbox.ts):
+   * hand the home to the account's own uid and give Lich an allowlisted env. Called
+   * right before every launch, so files written since the last one are handed over too.
+   * If the handover itself fails, launch the old way rather than leave them without Lich.
+   */
+  private lichDirs(home: { home: string; lib: string; scripts: string }): LichDirs {
+    const dirs: LichDirs = { home: home.home, lib: home.lib, scripts: home.scripts, label: this.user.userId }
+    if (!sandboxDecision().enabled) return dirs
+    try {
+      const uid = lichUidFor(this.server.dataDir, this.user.userId)
+      handOverLichHome(this.server.dataDir, home.home, uid)
+      dirs.runAs = { uid, gid: uid, env: lichEnv(home.home) }
+    } catch (e) {
+      this.lichLog(`[lich] Sandbox setup failed, launching unsandboxed: ${String(e)}`)
+      console.error(`[sandbox] handover failed for ${this.user.userId}:`, e)
+      reportSecurityProblem(`Lich sandbox handover failed for ${this.user.userId}; it ran unsandboxed: ${String(e).slice(0, 200)}`)
+    }
+    return dirs
   }
 
   /** Ensure this user's writable Lich dirs exist and return their scripts dir. */

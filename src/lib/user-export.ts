@@ -2,6 +2,7 @@ import { join, relative, sep } from 'path'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import type { Writable } from 'stream'
 import { ZipWriter } from './zip'
+import { realInside } from './lich-sandbox'
 
 // ── "Give me everything of mine" export ─────────────────────────────────────────
 // A zip of the USER-SPECIFIC half of their Lich home, so someone can take their
@@ -58,6 +59,8 @@ export function exportUserLichData(
     if (!includeLogs && rel === 'logs') continue
     const abs = join(lichHome, ...rel.split('/'))
     if (!existsSync(abs)) continue
+    // The player's Lich owns this home and could make e.g. logs/ a link out of it.
+    if (!realInside(lichHome, abs)) continue
 
     for (const file of walk(abs)) {
       if (bytes >= maxBytes) { truncated = true; break }
