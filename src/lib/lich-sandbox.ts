@@ -294,7 +294,9 @@ export function assertInside(root: string, p: string): void {
 /** Write a file in a Lich home: refuses a path that escapes it, and never writes
  *  THROUGH a symlink planted at the file's own name (O_NOFOLLOW). */
 export function writeInside(root: string, path: string, data: string, mode = 0o600): void {
-  assertInside(root, path)
+  // The DIR must really be inside. The file itself may be a planted link: it is
+  // removed (unlink drops the link, never its target) and replaced with a real file.
+  assertInside(root, dirname(path))
   try { if (lstatSync(path).isSymbolicLink()) unlinkSync(path) } catch { /* absent */ }
   const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
   const fd = openSync(path, flags, mode)
