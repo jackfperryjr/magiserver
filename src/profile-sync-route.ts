@@ -4,6 +4,8 @@ import type { AccountStore } from './accounts'
 import { ensureUserScriptsDir } from './lich-home'
 import { writeFile } from './lich-files'
 import { SYNC_TOKEN_RE } from './lib/profile-sync-store'
+import { recordAuthFailure } from './security-watch'
+import { clientIp } from './invite-requests'
 
 // ── POST /sync/profiles — a GitHub workflow pushes a repo's setup files here ─────
 // Called server-to-server from the user's own Actions run (see the workflow Lantern
@@ -50,6 +52,7 @@ export async function handleProfileSyncPush(req: IncomingMessage, res: ServerRes
   const account = m ? deps.accounts.getAccount(m[1]!) : null
   const user = account ? deps.users.get(`acct-${account.id}`) : null
   if (!m || !user || !user.profileSync.verify(m[2]!)) {
+    recordAuthFailure('sync', clientIp(req))
     reply(res, 401, { ok: false, error: 'Invalid sync token. Generate a new one in Lantern → Settings → Lich → GitHub sync.' })
     return
   }

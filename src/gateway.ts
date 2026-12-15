@@ -4,6 +4,8 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { Session, type ServerContext } from './session'
 import type { UserRegistry } from './user-context'
 import type { AccountStore } from './accounts'
+import { recordAuthFailure } from './security-watch'
+import { clientIp } from './invite-requests'
 
 // ── Wire protocol ──────────────────────────────────────────────────────────────
 // A tiny JSON envelope that mirrors Electron's IPC:
@@ -100,6 +102,7 @@ export function attachGateway(
     // who may reach the server at all. Harden to per-user tokens before exposing
     // this to strangers — see README "Known limitations".
     if (token && url.searchParams.get('token') !== token) {
+      recordAuthFailure('gateway', clientIp(req))
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return

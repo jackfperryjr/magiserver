@@ -2,6 +2,7 @@ import { join } from 'path'
 import {
   existsSync, mkdirSync, readdirSync, symlinkSync, copyFileSync, statSync, writeFileSync,
 } from 'fs'
+import { assertInside, inheritOwner, writeInside } from './lib/lich-sandbox'
 
 // ── Per-user Lich home provisioning ─────────────────────────────────────────────
 // Lich stores per-character setup (scripts/profiles/<Char>-setup.yaml), personal
@@ -65,6 +66,7 @@ export function ensureUserScriptsDir(baseDataDir: string, userId: string): strin
   const home = userLichHome(baseDataDir, userId)
   for (const d of ['data', 'maps', 'logs', 'temp', 'backup',
                    'scripts', join('scripts', 'profiles'), join('scripts', 'custom')]) {
+    assertInside(home, join(home, d))   // a dir swapped for a symlink is not followed
     mkdirSync(join(home, d), { recursive: true })
   }
   return join(home, 'scripts')
@@ -135,6 +137,10 @@ accounts:
       is_favorite: false
 `
   const dataDir = join(home, 'data')
+  assertInside(home, dataDir)
   mkdirSync(dataDir, { recursive: true })
-  writeFileSync(join(dataDir, 'entry.yaml'), yaml, { mode: 0o600 })
+  // Symlink-safe: once the home is the player's (lich-sandbox.ts), data/ or
+  // entry.yaml itself could be a link aimed at a server file.
+  writeInside(home, join(dataDir, 'entry.yaml'), yaml, 0o600)
+  inheritOwner(home, join(dataDir, 'entry.yaml'))
 }

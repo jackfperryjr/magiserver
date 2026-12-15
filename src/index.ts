@@ -26,6 +26,10 @@ import {
 } from './lich-update-cron'
 import { clientIp, allowRequest, notifyInviteRequest } from './invite-requests'
 import { announceBoot, checkDisk } from './discord-notify'
+import { hardenDataDir, lichUidCount, liveLichProcessCount } from './lib/lich-sandbox'
+import {
+  startSecurityWatch, stopSecurityWatch, recordAuthFailure, reportSecurityProblem, securityStatus,
+} from './security-watch'
 
 // ── Headless Magiloom server ────────────────────────────────────────────────────
 // The desktop app's src/main/index.ts, minus Electron. It hosts the game
@@ -34,6 +38,16 @@ import { announceBoot, checkDisk } from './discord-notify'
 
 const PORT = Number(process.env['PORT'] ?? 8787)   // Railway sets PORT for you
 const DATA_DIR = process.env['MAGILOOM_DATA_DIR'] ?? `${process.cwd()}/data`
+
+// Lich sandbox (lib/lich-sandbox.ts): umask 077 and a sweep that makes the server's
+// own files root-only, so a player's sandboxed Lich can reach its home and nothing
+// else. BEFORE any store below opens a file. No-op with MAGILOOM_LICH_ISOLATION=off.
+const harden = hardenDataDir(DATA_DIR)
+if (harden?.errors.length) {
+  console.error('[sandbox] data dir sweep errors:', harden.errors)
+  reportSecurityProblem(`Data dir lockdown hit ${harden.errors.length} error(s), first: ${harden.errors[0]!.slice(0, 200)}`)
+}
+startSecurityWatch()
 
 // Per-user isolation: each user gets their own settings/broadcast/log under
 // DATA_DIR/users/<id>/ (see user-context.ts). The world map is a single shared DB,
@@ -198,7 +212,7 @@ const httpServer = createServer((req, res) => {
     const json = (code: number, body: unknown) => {
       res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(body))
     }
-    if (!isAdminBearer(req)) { json(401, { ok: false, error: 'Unauthorized' }); return }
+    if (!isAdminBearer(req)) { recordAuthFailure('admin', clientIp(req)); json(401, { ok: false, error: 'Unauthorized' }); return }
     readJson(req)
       .then(b => setLichUpdateHold((b as { hold?: unknown }).hold === true))
       .then(r => json(r.ok ? 200 : 409, r))
@@ -228,6 +242,8 @@ const httpServer = createServer((req, res) => {
       const acct = accounts.accountForToken(provided)
       return !!acct && acct.admin
     }
+    // Every refusal below counts toward the admin brute-force alert (security-watch.ts).
+    const deny = () => { recordAuthFailure('admin', clientIp(req)); json(401, { ok: false, error: 'Unauthorized' }) }
 
     if (url.pathname === '/admin' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...cors })
@@ -242,11 +258,14 @@ const httpServer = createServer((req, res) => {
       readJson(req).then((b) => {
         const { email, password } = b as { email?: string; password?: string }
         const norm = (email ?? '').trim().toLowerCase()
-        if (!accounts.isAdminEmail(norm)) { json(403, { ok: false, error: 'This email is not an authorized admin.' }); return }
+        if (!accounts.isAdminEmail(norm)) {
+          recordAuthFailure('admin', clientIp(req))
+          json(403, { ok: false, error: 'This email is not an authorized admin.' }); return
+        }
         if (accounts.hasEmail(norm)) {
           const r = accounts.login(norm, password ?? '')
           if (r) json(200, { ok: true, token: r.token, account: r.account })
-          else   json(401, { ok: false, error: 'Incorrect password.' })
+          else { recordAuthFailure('admin', clientIp(req)); json(401, { ok: false, error: 'Incorrect password.' }) }
         } else {
           const r = accounts.register(norm, password ?? '')   // claim on first login
           if (r.ok) json(201, { ok: true, token: r.token, account: r.account })
@@ -259,7 +278,7 @@ const httpServer = createServer((req, res) => {
     // Run the pruner now, rather than waiting for the 6-hourly timer or a redeploy.
     // POST because it deletes; same admin gate as the stats feed.
     if (url.pathname === '/admin/prune' && req.method === 'POST') {
-      if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
+      if (!authorized()) { deny(); return }
       const r = pruneAllUsers(DATA_DIR, budgetForUser)
       invalidateDiskCache()
       json(200, { ok: true, ...r })
@@ -270,7 +289,7 @@ const httpServer = createServer((req, res) => {
     // way to verify a newly configured App/PAT actually has Actions: write, since a
     // credential that is wrong is otherwise only discovered by a missed morning.
     if (url.pathname === '/admin/lootify' && req.method === 'POST') {
-      if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
+      if (!authorized()) { deny(); return }
       triggerLootifyNow().then(r => json(r.ok ? 200 : 502, r))
       return
     }
@@ -278,7 +297,7 @@ const httpServer = createServer((req, res) => {
     // Invite list: { email, action: 'add' | 'remove' | 'approve' | 'decline' } — the
     // last two act on a pending request. Answers with the updated list.
     if (url.pathname === '/admin/invites' && req.method === 'POST') {
-      if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
+      if (!authorized()) { deny(); return }
       readJson(req).then((b) => {
         const { email, action } = b as { email?: string; action?: string }
         if (action === 'remove') accounts.removeInvite(email ?? '')
@@ -294,13 +313,13 @@ const httpServer = createServer((req, res) => {
 
     // Run the Lich release check now instead of at 10:00.
     if (url.pathname === '/admin/lich-check' && req.method === 'POST') {
-      if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
+      if (!authorized()) { deny(); return }
       triggerLichCheckNow().then(r => json(r.ok ? 200 : 502, r))
       return
     }
 
     if (url.pathname === '/admin/stats' && req.method === 'GET') {
-      if (!authorized()) { json(401, { ok: false, error: 'Unauthorized' }); return }
+      if (!authorized()) { deny(); return }
       const snap = gateway?.snapshot()
         ?? { online: 0, playing: 0, connections: 0, totalSessions: 0, sessions: [] }
       json(200, {
@@ -319,6 +338,8 @@ const httpServer = createServer((req, res) => {
         lichUpdate:     lichUpdateStatus(),
         // Who may sign up, and which invites have been used.
         invites:        { inviteOnly: !OPEN_SIGNUPS, ...accounts.inviteSummary() },
+        // Lich sandbox state + recent security events (security-watch.ts).
+        security:       securityStatus({ sandboxedAccounts: lichUidCount(DATA_DIR), sandboxedLich: liveLichProcessCount() }),
         ...snap,
       })
       return
@@ -379,7 +400,8 @@ const httpServer = createServer((req, res) => {
       readJson(req).then((b) => {
         const { email, password } = b as { email?: string; password?: string }
         const r = accounts.login(email ?? '', password ?? '')
-        if (r) json(200, r); else json(401, { ok: false, error: 'Incorrect email or password.' })
+        if (r) json(200, r)
+        else { recordAuthFailure('login', clientIp(req)); json(401, { ok: false, error: 'Incorrect email or password.' }) }
       }).catch(() => json(400, { ok: false, error: 'Bad request.' }))
       return
     }
@@ -580,6 +602,7 @@ function shutdown(): void {
   clearInterval(pruneTimer)
   stopLootifyCron()
   stopLichUpdateCron()
+  stopSecurityWatch()
   users.dispose()
   map.dispose()
   httpServer.close()

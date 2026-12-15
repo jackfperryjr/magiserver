@@ -115,6 +115,11 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   .loot-rows b{color:var(--bright);font-weight:600}
   .loot-rows b.bad{color:var(--red)}
   .loot-err{margin-top:10px;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--red);word-break:break-word}
+  /* Security card: sandbox state up top, then the newest events. */
+  .sec-events{margin-top:10px;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted)}
+  .sec-events > div{display:flex;gap:12px;padding:4px 0;border-top:1px solid var(--border)}
+  .sec-events .when{color:var(--dim);white-space:nowrap}
+  .sec-events .kind{color:var(--bright);min-width:52px}
   .foot{margin-top:20px;font-size:11px;color:var(--dim);font-family:'JetBrains Mono',monospace;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
   .foot a{color:var(--dim)}
   .signout{background:none;border:1px solid var(--border-hi);border-radius:6px;color:var(--muted);padding:4px 10px;font-size:11px;cursor:pointer}
@@ -199,6 +204,14 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     </div>
     <div id="lu-rows" class="loot-rows"></div>
     <div id="lu-err" class="loot-err"></div>
+  </div>
+
+  <div class="card" id="sec-card" style="margin-bottom:24px;display:none">
+    <div class="card-h">Security · Lich sandbox</div>
+    <div class="disk">
+      <div id="sec-rows" class="loot-rows"></div>
+      <div id="sec-events" class="sec-events"></div>
+    </div>
   </div>
 
   <div class="card" id="inv-card" style="margin-bottom:24px">
@@ -385,6 +398,27 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     if(!hold.disabled) hold.textContent = hold.dataset.hold === '1' ? 'Hold' : 'Resume';
   }
 
+  // Isolation off is the one state worth colouring: everything else here is the
+  // record of what the watch has seen, newest first.
+  function renderSecurity(s){
+    var card = document.getElementById('sec-card');
+    if(!s){ card.style.display='none'; return; }
+    card.style.display='block';
+    var rows = [];
+    rows.push(['Isolation', s.isolation ? 'on · ' + s.isolationReason : 'OFF · ' + s.isolationReason, !s.isolation]);
+    rows.push(['Accounts with a Lich uid', String(s.sandboxedAccounts || 0), false]);
+    rows.push(['Sandboxed Lich running', String(s.sandboxedLich || 0), false]);
+    document.getElementById('sec-rows').innerHTML = rows.map(function(r){
+      return '<div><span>'+esc(r[0])+'</span><b'+(r[2]?' class="bad"':'')+'>'+esc(r[1])+'</b></div>';
+    }).join('');
+    var ev = s.events || [];
+    document.getElementById('sec-events').innerHTML = ev.length
+      ? ev.map(function(e){
+          return '<div><span class="when">'+fmtDur(Date.now()-e.at)+' ago</span><span class="kind">'+esc(e.kind)+'</span><span>'+esc(e.message)+'</span></div>';
+        }).join('')
+      : '<div><span class="when">no events since the last restart</span></div>';
+  }
+
   function renderInvites(v){
     if(!v) return;
     var pending = (v.requests || []).length;
@@ -419,6 +453,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     renderDisk(d.disk);
     renderLootify(d.lootify);
     renderLichUpdate(d.lichUpdate);
+    renderSecurity(d.security);
     renderInvites(d.invites);
     var st = document.getElementById('status');
     st.className='status'; st.innerHTML='live · <b>updated ' + new Date().toLocaleTimeString() + '</b>';

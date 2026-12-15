@@ -1,5 +1,6 @@
-import { join, sep } from 'path'
+import { dirname, join, sep } from 'path'
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, unlinkSync } from 'fs'
+import { realInside } from './lich-sandbox'
 
 // ── Reading the Lich logs a user's server sessions produced ─────────────────────
 // When the server runs Lich for someone, Lich keeps its own logs inside that user's
@@ -71,7 +72,7 @@ export interface ListLichOptions {
 export function listLichLogs(lichHome: string, opts: ListLichOptions = {}): LichLogEntry[] {
   const { limit = 500, xmlOnly = true } = opts
   const root = lichLogsDir(lichHome)
-  if (!existsSync(root)) return []
+  if (!existsSync(root) || !realInside(lichHome, root)) return []
 
   const out: LichLogEntry[] = []
 
@@ -129,6 +130,9 @@ export function readLichLog(lichHome: string, relPath: string, maxBytes = 8 * 10
   // Belt and braces: after joining, the result must still sit under the logs dir.
   const root = lichLogsDir(lichHome)
   if (!abs.startsWith(root + sep)) throw new Error('Outside the log directory')
+  // …and REALLY under it: a dir or the file itself could be a symlink the player's
+  // sandboxed Lich planted to read a server file through us (lich-sandbox.ts).
+  if (!realInside(root, abs)) throw new Error('Outside the log directory')
   if (!existsSync(abs) || !statSync(abs).isFile()) throw new Error('Not found: ' + rel)
 
   const size = statSync(abs).size
@@ -163,6 +167,7 @@ export function deleteLichLog(lichHome: string, relPath: string): { removed: str
   for (const ext of ['.xml', '.log']) {
     const p = abs.replace(/\.(?:xml|log)$/i, ext)
     try {
+      if (!realInside(root, dirname(p))) continue
       if (existsSync(p) && statSync(p).isFile()) { unlinkSync(p); removed.push(ext) }
     } catch { /* leave what we can't remove */ }
   }

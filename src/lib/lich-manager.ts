@@ -3,8 +3,21 @@ import { EventEmitter } from 'events'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { createConnection, Socket } from 'net'
+import { markLichUidGone, markLichUidLive } from './lich-sandbox'
+import { recordLichFailure } from '../security-watch'
 
 export type LichStatus = 'stopped' | 'starting' | 'ready' | 'error'
+
+/** Who Lich runs as (see lich-sandbox.ts). Absent → as the server, with its env. */
+export interface LichRunAs { uid: number; gid: number; env: NodeJS.ProcessEnv }
+
+/** Where Lich keeps things, and optionally who it runs as. */
+export interface LichDirs {
+  home?: string; lib?: string; scripts?: string
+  runAs?: LichRunAs
+  /** Names the account in security alerts (a crash loop). */
+  label?: string
+}
 
 // Spawn Lich into its own process group so we can signal the whole tree. Only on
 // platforms that have process groups AND where we launch through a wrapper — see
@@ -72,7 +85,7 @@ export class LichManager extends EventEmitter {
     gamePort: number,
     lichPathOverride?: string,
     listenPort = 11024,
-    dirs?: { home?: string; lib?: string; scripts?: string }
+    dirs?: LichDirs
   ): { ok: boolean; error?: string } {
     if (this.process) this.stop()
 
@@ -102,7 +115,8 @@ export class LichManager extends EventEmitter {
 
     this.emit('log', `[lich] Launching Lich: ${rubyPath} ${args.join(' ')}`)
     this.setStatus('starting')
-    this._spawn(rubyPath, args)
+    this.lichHome = dirs?.home ?? null
+    this._spawn(rubyPath, args, dirs)
 
     // Signal ready after 8s — gives Lich time to connect to game and parse
     // the initial XML (character name, vitals etc) before scripts start running
@@ -134,7 +148,7 @@ export class LichManager extends EventEmitter {
     characterName: string,
     listenPort: number,
     lichPathOverride?: string,
-    dirs?: { home?: string; lib?: string; scripts?: string }
+    dirs?: LichDirs
   ): { ok: boolean; error?: string } {
     if (this.process) this.stop()
 
@@ -161,7 +175,7 @@ export class LichManager extends EventEmitter {
     this.emit('log', `[lich] Launching Lich (headless, port ${listenPort}): ${rubyPath} ${args.join(' ')}`)
     this.setStatus('starting')
     this.lichHome = dirs?.home ?? null
-    this._spawn(rubyPath, args)
+    this._spawn(rubyPath, args, dirs)
 
     // Lich self-login (SGE + game connect) then opens the detachable port; the
     // GameConnection retry loop attaches once it's up. Signal ready after 8s like
@@ -269,7 +283,7 @@ export class LichManager extends EventEmitter {
 
   getStatus(): LichStatus { return this.status }
 
-  private _spawn(rubyPath: string, args: string[]): void {
+  private _spawn(rubyPath: string, args: string[], dirs?: LichDirs): void {
     // Lich 5 calls Gtk.init at startup even with no frontend (no headless bypass
     // exists), so on Linux it needs an X display a server doesn't have. Run it under
     // xvfb-run, which spins up a throwaway virtual display; `-a` auto-picks a free
@@ -281,8 +295,26 @@ export class LichManager extends EventEmitter {
     // detached gives the wrapper + Lich their own process group so killTree() can
     // signal BOTH (see killTree). Not unref'd — we still own the process and its
     // stdio, and stop()/stopAndWait() are what end it.
-    const proc = spawn(cmd, cmdArgs, { stdio: ['pipe', 'pipe', 'pipe'], detached: USE_PROCESS_GROUP })
+    // Sandboxed (runAs): its own uid, and an allowlisted env instead of ours, so a
+    // script can't read the server's secrets or other players' homes. libuv drops
+    // supplementary groups when it switches uid.
+    const runAs = dirs?.runAs
+    const proc = spawn(cmd, cmdArgs, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: USE_PROCESS_GROUP,
+      ...(runAs ? { uid: runAs.uid, gid: runAs.gid, env: runAs.env, cwd: dirs?.home } : {}),
+    })
     this.process = proc
+    // The orphan sweep (security-watch.ts) treats a sandbox uid with no live Lich as
+    // abandoned, so this uid counts as live until the process has fully closed.
+    if (runAs) {
+      markLichUidLive(runAs.uid)
+      let released = false
+      const release = () => { if (!released) { released = true; markLichUidGone(runAs.uid) } }
+      proc.once('close', release)
+      proc.once('error', release)
+    }
+    const label = dirs?.label ?? dirs?.home ?? 'unknown'
     proc.stdin?.end()
 
     // Lich's own logging (Lich.log) goes to STDERR, so this is where the "why did
@@ -315,6 +347,16 @@ export class LichManager extends EventEmitter {
       })
     })
 
+    // A spawn that never started (no xvfb-run, or the kernel refusing the uid switch)
+    // emits 'error'. Without a listener that would throw and take the server down.
+    proc.on('error', (e) => {
+      this.emit('log', `[lich] Could not start Lich: ${String(e)}`)
+      if (!current()) return
+      this.process = null   // so the 'close' that may follow stays silent: reported once, here
+      this.setStatus('error')
+      this.emit('error', `Could not start Lich: ${e.message}`)
+    })
+
     // Record the exit code, but do the diagnostic on 'close' — it fires only after
     // stdout/stderr have fully drained, so we never miss Lich's final words.
     let exited: { code: number | null; signal: NodeJS.Signals | null } | null = null
@@ -340,6 +382,7 @@ export class LichManager extends EventEmitter {
       // silent exit is actually diagnosable.
       this.emitLichLogTail()
       this.emit('log', `[lich] Process ${reason}`)
+      recordLichFailure(label, reason)
       this.setStatus('error')
       this.emit('error', `Lich ${reason}. Check the log for details.`)
       this.process = null
