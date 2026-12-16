@@ -82,7 +82,7 @@ jobs:
             echo
             echo "Full notes: https://github.com/elanthia-online/lich-5/releases/tag/$latest"
             echo
-            echo "**This merges automatically** at the next 03:00 Central at least six"
+            echo "**This merges automatically** at the next 02:00 Central at least six"
             echo "hours away; players see a countdown banner until then. Add the \`hold\`"
             echo "label (or press Hold in the banner / on /admin) to stop it, close the"
             echo "PR to drop it, or merge it yourself any time."
@@ -137,7 +137,7 @@ jobs:
         run: |
           gh label create lich-update \
             --color 1f6feb \
-            --description "Lich engine bump; merges itself at the announced 03:00 slot" \
+            --description "Lich engine bump; merges itself at the announced 02:00 slot" \
             --force
 
       # Reuses one branch, so a release landing while an earlier bump is still open

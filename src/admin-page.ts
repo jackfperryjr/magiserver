@@ -15,6 +15,10 @@ export const ADMIN_HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
 <title>Magiloom · Server Metrics</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link href="https://fonts.googleapis.com/css2?family=VT323&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 <style>
   *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -109,12 +113,22 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   .prune-btn:disabled,.act-btn:disabled{opacity:.5;cursor:default}
   .prune-btn.confirm{border-color:var(--red);color:var(--red)}
   .prune-msg{font-size:11px;color:var(--dim);text-transform:none;letter-spacing:0;font-weight:400}
-  /* Daily lootify dispatch. Only the failure states are coloured — a green row for
-     "it worked" on a job that works every day is noise you stop reading. */
+  /* Daily rewards (and the Lich-update card, which shares these rows). Only the failure
+     states are coloured — a green row for "it worked" on a job that works every day is
+     noise you stop reading. */
   .loot-rows > div{display:flex;justify-content:space-between;gap:16px;padding:3px 0;font-size:12px;font-family:'JetBrains Mono',monospace;color:var(--muted)}
   .loot-rows b{color:var(--bright);font-weight:600}
   .loot-rows b.bad{color:var(--red)}
   .loot-err{margin-top:10px;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--red);word-break:break-word}
+  .rw-acct{margin-top:14px;font-size:12px;font-family:'JetBrains Mono',monospace}
+  .rw-acct-h{display:flex;justify-content:space-between;gap:16px;color:var(--bright);font-weight:600;padding-bottom:4px;border-bottom:1px solid var(--border)}
+  .rw-acct-h span:last-child{color:var(--muted);font-weight:400;text-align:right}
+  .rw-acct table{width:100%;border-collapse:collapse;margin-top:2px}
+  .rw-acct td{padding:3px 8px 3px 0;color:var(--muted);vertical-align:top;font-size:11.5px}
+  .rw-acct td.n{color:var(--bright);white-space:nowrap}
+  .rw-acct td.c{text-align:right;white-space:nowrap;width:1%}
+  .rw-acct .bad{color:var(--red)}
+  .rw-acct .dim{color:var(--dim)}
   /* Security card: sandbox state up top, then the newest events. */
   .sec-events{margin-top:10px;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--muted)}
   .sec-events > div{display:flex;gap:12px;padding:4px 0;border-top:1px solid var(--border)}
@@ -188,22 +202,27 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   </div>
 
   <div class="card" id="loot-card" style="margin-bottom:24px;display:none">
-    <div class="card-h">Lootify · daily trigger
+    <div class="card-h">Daily rewards · login + inventory
       <button id="loot-btn" class="act-btn">Run now</button>
       <span id="loot-msg" class="prune-msg"></span>
     </div>
-    <div id="loot-rows" class="loot-rows"></div>
-    <div id="loot-err" class="loot-err"></div>
+    <div class="disk">
+      <div id="loot-rows" class="loot-rows"></div>
+      <div id="loot-err" class="loot-err"></div>
+      <div id="loot-accts"></div>
+    </div>
   </div>
 
   <div class="card" id="lu-card" style="margin-bottom:24px;display:none">
-    <div class="card-h">Lich updates · scheduled merge
-      <button id="lu-hold" class="act-btn" style="display:none"></button>
-      <button id="lu-btn" class="act-btn">Check now</button>
+    <div class="card-h">Scheduled merges · Lich + feature sets
+      <button id="lu-btn" class="act-btn">Check Lich now</button>
       <span id="lu-msg" class="prune-msg"></span>
     </div>
-    <div id="lu-rows" class="loot-rows"></div>
-    <div id="lu-err" class="loot-err"></div>
+    <div class="disk">
+      <div id="lu-rows" class="loot-rows"></div>
+      <div id="lu-err" class="loot-err"></div>
+      <div id="lu-pending" class="rw-acct"></div>
+    </div>
   </div>
 
   <div class="card" id="sec-card" style="margin-bottom:24px;display:none">
@@ -338,64 +357,79 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     }).join('');
   }
 
-  // The dispatch is the thing standing between a 03:00 reward claim and whenever
-  // GitHub's schedule queue would otherwise get round to it, so the card answers the
-  // two questions worth asking at a glance: is it still armed, and did this
-  // morning's actually go out.
-  function renderLootify(l){
+  // One block per user who has daily rewards on (each sets it up in Lantern →
+  // Settings → Daily rewards): their schedule, and their last run per character.
+  function renderRewards(r){
     var card = document.getElementById('loot-card');
-    if(!l || !l.enabled){ card.style.display='none'; return; }
+    if(!r || !r.enabled){ card.style.display='none'; return; }
     card.style.display='block';
-    var now = Date.now();
-    var rows = [];
-    rows.push(['Target', l.at + ' ' + l.tz + ' → ' + l.repo + ' / ' + l.workflow, false]);
-    rows.push(['Next dispatch', l.armed && l.nextRun
-      ? new Date(l.nextRun).toLocaleString() + ' (in ' + fmtDur(l.nextRun - now) + ')'
-      : 'not armed', !l.armed]);
-    rows.push(['Last dispatch', l.lastFiredAt
-      ? fmtDur(now - l.lastFiredAt) + ' ago' + (l.lastFiredDay ? ' · for ' + l.lastFiredDay : '')
-      : 'never', l.lastResult === 'error']);
-    // A PAT can't renew itself, so name that trade-off here rather than in a doc the
-    // operator reads once — this is where they'll be looking the day it expires.
-    rows.push(['Credential', l.auth === 'app' ? 'GitHub App (rotates hourly)'
-      : l.auth === 'pat' ? 'fine-grained PAT (manual rotation)' : 'none', !l.auth]);
-    if(l.auth === 'app' && l.tokenExpiresAt)
-      rows.push(['Token renews', new Date(l.tokenExpiresAt).toLocaleTimeString(), false]);
-    document.getElementById('loot-rows').innerHTML = rows.map(function(r){
-      return '<div><span>'+esc(r[0])+'</span><b'+(r[2]?' class="bad"':'')+'>'+esc(r[1])+'</b></div>';
+    var now = Date.now(), rows = [];
+    rows.push(['Users with it on', String((r.users || []).length) + ' · times in ' + r.tz, !r.armed]);
+    if(r.running) rows.push(['Running', r.running, false]);
+    document.getElementById('loot-rows').innerHTML = rows.map(function(x){
+      return '<div><span>'+esc(x[0])+'</span><b'+(x[2]?' class="bad"':'')+'>'+esc(x[1])+'</b></div>';
     }).join('');
-    document.getElementById('loot-err').textContent =
-      l.lastResult === 'error' && l.lastError ? l.lastError : '';
+    document.getElementById('loot-err').textContent = '';
+    document.getElementById('loot-accts').innerHTML = (r.users || []).map(function(u){
+      var s = u.state || {};
+      var head = esc(u.at + ' · ' + u.game + ' · ' + u.accounts + ' account' + (u.accounts === 1 ? '' : 's')
+        + (u.inventory ? ' · + inventory' : '') + (u.nextRun ? ' · next ' + new Date(u.nextRun).toLocaleString() : ''));
+      var last = s.lastFinishedAt
+        ? fmtDur(now - s.lastFinishedAt) + ' ago' + (s.lastRunDay ? ' · for ' + s.lastRunDay : '') + (s.lastResult ? ' · ' + s.lastResult : '')
+        : 'never run';
+      var bad = s.lastResult === 'error' || s.lastResult === 'partial';
+      var accts = (s.accounts || []).map(function(a){
+        var store = a.store.ok ? esc(a.store.message) + (a.store.balance ? ' · ' + esc(a.store.balance) : '')
+          : '<span class="bad">' + esc(a.store.message || 'store failed') + '</span>';
+        var chars = (a.characters || []).map(function(c){
+          var what = c.status === 'error' ? '<span class="bad">' + esc(c.error || 'failed') + '</span>'
+            : c.status === 'skipped' ? '<span class="dim">' + esc(c.reward || 'skipped') + '</span>'
+            : esc(c.reward || '') + (c.notes && c.notes.length ? ' <span class="dim">· ' + esc(c.notes.join(' · ')) + '</span>' : '');
+          var counts = c.status === 'ok' && (c.inv != null || c.vault != null)
+            ? 'inv ' + (c.inv != null ? c.inv : '–') + ' · vault ' + (c.vault != null ? c.vault : '–') : '';
+          return '<tr><td class="n">' + esc(c.name) + '</td><td>' + what + '</td><td class="c">' + counts + '</td></tr>';
+        }).join('');
+        return '<tr><td class="n dim">' + esc(a.account) + '</td><td colspan="2">' + store + '</td></tr>'
+          + (a.error ? '<tr><td></td><td colspan="2" class="bad">' + esc(a.error) + '</td></tr>' : '') + chars;
+      }).join('');
+      return '<div class="rw-acct"><div class="rw-acct-h"><span>' + esc(u.user) + '</span><span>' + head + '</span></div>'
+        + '<div class="' + (bad ? 'loot-err' : 'dim') + '" style="margin:4px 0">Last run: ' + esc(last)
+        + (bad && s.lastError ? ' — ' + esc(s.lastError) : '') + '</div>'
+        + (accts ? '<table>' + accts + '</table>' : '') + '</div>';
+    }).join('');
   }
 
+  // One row per labelled PR. PRs paired with "Merges with:" share a slot and a Hold
+  // (holding one holds the group), so the row's button acts on its whole group.
   function renderLichUpdate(u){
     var card = document.getElementById('lu-card');
     if(!u || !u.enabled){ card.style.display='none'; return; }
     card.style.display='block';
-    var now = Date.now(), p = u.pending, rows = [];
-    rows.push(['Schedule', 'check ' + u.checkAt + ' · merge ' + u.mergeAt + ' ' + u.tz, false]);
-    rows.push(['Next check', u.armed && u.nextCheck
+    var now = Date.now(), list = u.pending || [], rows = [];
+    rows.push(['Schedule', 'Lich check ' + u.checkAt + ' · merges ' + u.mergeAt + ' ' + u.tz, false]);
+    rows.push(['Watching', (u.repos || [u.repo]).join(', '), false]);
+    rows.push(['Next Lich check', u.armed && u.nextCheck
       ? new Date(u.nextCheck).toLocaleString() + ' (in ' + fmtDur(u.nextCheck - now) + ')' : 'not armed', !u.armed]);
-    if(p){
-      rows.push(['Pending', '#' + p.pr + ' ' + p.title, false]);
-      rows.push(['Merge', p.phase === 'held' ? 'on hold'
-        : p.phase === 'merging' ? 'merging — restart pending'
-        : new Date(p.mergeAt).toLocaleString() + ' (in ' + fmtDur(p.mergeAt - now) + ')', p.phase === 'held']);
-    } else {
-      rows.push(['Pending', 'none', false]);
-    }
-    if(u.lastCheck) rows.push(['Last check', fmtDur(now - u.lastCheck.at) + ' ago', !u.lastCheck.ok]);
-    if(u.lastMerge) rows.push(['Last merge', '#' + u.lastMerge.pr + ' · ' + fmtDur(now - u.lastMerge.at) + ' ago', !u.lastMerge.ok]);
+    if(!list.length) rows.push(['Pending', 'none', false]);
+    if(u.lastCheck) rows.push(['Last Lich check', fmtDur(now - u.lastCheck.at) + ' ago', !u.lastCheck.ok]);
+    if(u.lastMerge) rows.push(['Last merge', (u.lastMerge.prs ? u.lastMerge.prs.join(' + ') : '#' + u.lastMerge.pr)
+      + ' · ' + fmtDur(now - u.lastMerge.at) + ' ago', !u.lastMerge.ok]);
     document.getElementById('lu-rows').innerHTML = rows.map(function(r){
       return '<div><span>'+esc(r[0])+'</span><b'+(r[2]?' class="bad"':'')+'>'+esc(r[1])+'</b></div>';
     }).join('');
     var errs = [u.lastPoll, u.lastCheck, u.lastMerge].filter(function(o){ return o && !o.ok && o.error; });
     document.getElementById('lu-err').textContent = errs.length ? errs[0].error : '';
-    var hold = document.getElementById('lu-hold');
-    var holdable = p && p.phase !== 'merging';
-    hold.style.display = holdable ? '' : 'none';
-    hold.dataset.hold = holdable && p.phase === 'held' ? '0' : '1';
-    if(!hold.disabled) hold.textContent = hold.dataset.hold === '1' ? 'Hold' : 'Resume';
+    document.getElementById('lu-pending').innerHTML = list.length ? '<table>' + list.map(function(p){
+      var key = p.repo + '#' + p.pr;
+      var when = p.phase === 'held' ? '<span class="bad">on hold</span>'
+        : p.phase === 'merging' ? 'merged · deploying'
+        : esc(new Date(p.mergeAt).toLocaleString() + ' (in ' + fmtDur(p.mergeAt - now) + ')');
+      var pairs = p.pairs && p.pairs.length ? ' <span class="dim">· with ' + esc(p.pairs.join(', ')) + '</span>' : '';
+      var btn = p.phase === 'merging' ? '' : '<button class="act-btn" data-target="' + esc(key) + '" data-hold="'
+        + (p.phase === 'held' ? '0' : '1') + '">' + (p.phase === 'held' ? 'Resume' : 'Hold') + '</button>';
+      return '<tr><td class="n"><a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(key) + '</a></td>'
+        + '<td>' + esc(p.title) + pairs + '</td><td class="c">' + when + '</td><td class="c">' + btn + '</td></tr>';
+    }).join('') + '</table>' : '';
   }
 
   // Isolation off is the one state worth colouring: everything else here is the
@@ -451,7 +485,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     document.getElementById('t-uptime').textContent = fmtDur(d.uptimeSec*1000);
     document.getElementById('foot-push').textContent = 'push: ' + (d.push ? 'ready' : 'off');
     renderDisk(d.disk);
-    renderLootify(d.lootify);
+    renderRewards(d.rewards);
     renderLichUpdate(d.lichUpdate);
     renderSecurity(d.security);
     renderInvites(d.invites);
@@ -502,22 +536,23 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     };
   })();
 
-  // No confirm step here: an extra dispatch just claims the same rewards again,
-  // which the game treats as a no-op. Unlike the pruner, nothing is destroyed.
-  (function wireLootify(){
+  // Runs every user who has it on. No confirm step: a second run claims the same
+  // rewards again, which the game treats as a no-op, and refreshes the inventory.
+  // It does log every character in, which is why a character connected here is skipped.
+  (function wireRewards(){
     var btn = document.getElementById('loot-btn'), msg = document.getElementById('loot-msg');
     btn.onclick = function(){
-      btn.disabled = true; btn.textContent = 'Dispatching…'; msg.textContent = '';
-      fetch('/admin/lootify', { method:'POST', headers:{ 'Authorization':'Bearer '+localStorage.getItem(TOKEN_LS) } })
+      btn.disabled = true; btn.textContent = 'Starting…'; msg.textContent = '';
+      fetch('/admin/rewards', { method:'POST', headers:{ 'Authorization':'Bearer '+localStorage.getItem(TOKEN_LS) } })
         .then(function(r){ return r.json(); })
-        .then(function(d){ msg.textContent = d.ok ? 'dispatched' : (d.error || 'failed'); poll(); })
+        .then(function(d){ msg.textContent = d.ok ? (d.queued ? 'started for ' + d.queued + ' user(s)' : 'already running (or nobody has it on)') : (d.error || 'failed'); poll(); })
         .catch(function(){ msg.textContent = 'failed'; })
         .then(function(){ btn.disabled = false; btn.textContent = 'Run now'; });
     };
   })();
 
   (function wireLichUpdate(){
-    var btn = document.getElementById('lu-btn'), hold = document.getElementById('lu-hold'), msg = document.getElementById('lu-msg');
+    var btn = document.getElementById('lu-btn'), msg = document.getElementById('lu-msg');
     var auth = function(){ return { 'Authorization':'Bearer '+localStorage.getItem(TOKEN_LS), 'Content-Type':'application/json' }; };
     btn.onclick = function(){
       btn.disabled = true; btn.textContent = 'Dispatching…'; msg.textContent = '';
@@ -525,16 +560,18 @@ export const ADMIN_HTML = `<!DOCTYPE html>
         .then(function(r){ return r.json(); })
         .then(function(d){ msg.textContent = d.ok ? 'dispatched' : (d.error || 'failed'); poll(); })
         .catch(function(){ msg.textContent = 'failed'; })
-        .then(function(){ btn.disabled = false; btn.textContent = 'Check now'; });
+        .then(function(){ btn.disabled = false; btn.textContent = 'Check Lich now'; });
     };
-    hold.onclick = function(){
-      var on = hold.dataset.hold === '1';
-      hold.disabled = true; hold.textContent = on ? 'Holding…' : 'Resuming…'; msg.textContent = '';
-      fetch('/maintenance/hold', { method:'POST', headers:auth(), body: JSON.stringify({ hold: on }) })
+    document.getElementById('lu-pending').onclick = function(e){
+      var b = e.target && e.target.closest ? e.target.closest('button[data-target]') : null;
+      if(!b) return;
+      var on = b.getAttribute('data-hold') === '1';
+      b.disabled = true; b.textContent = on ? 'Holding…' : 'Resuming…'; msg.textContent = '';
+      fetch('/maintenance/hold', { method:'POST', headers:auth(), body: JSON.stringify({ hold: on, target: b.getAttribute('data-target') }) })
         .then(function(r){ return r.json(); })
         .then(function(d){ msg.textContent = d.ok ? (on ? 'held' : 'rescheduled') : (d.error || 'failed'); })
         .catch(function(){ msg.textContent = 'failed'; })
-        .then(function(){ hold.disabled = false; poll(); });
+        .then(function(){ poll(); });
     };
   })();
 

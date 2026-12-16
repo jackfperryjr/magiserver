@@ -3,7 +3,7 @@
  * The banner makes one promise: the server restarts at the time it shows, never
  * earlier and never unannounced. Every rule that moves that time lives in
  * reconcile(), so this walks it through each case. */
-import { slotFor, parseBumpTitle, reconcile } from './src/lich-update-cron'
+import { slotFor, parseBumpTitle, reconcile, reconcileAll, parsePairs, groups } from './src/lich-update-cron'
 import { dayKey } from './src/lib/zoned-clock'
 
 const TZ = 'America/Chicago'
@@ -84,6 +84,39 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
     stuck.phase === 'scheduled' && stuck.mergeAt > a.mergeAt + 20 * 3600_000)
   // What startLichUpdateCron does on boot after merging (mergingSince: 0).
   check('boot after the merge clears it', reconcile({ ...merging, mergingSince: 0 }, null, a.mergeAt + 600_000, slot) === null)
+}
+
+// ── feature sets + pairing ──
+{
+  check('parses a cross-repo pair', JSON.stringify(parsePairs('Notes\n\nMerges with: jackfperryjr/magiserver#43', 'jackfperryjr/magiloom'))
+    === JSON.stringify(['jackfperryjr/magiserver#43']))
+  check('bare #N is the same repo; bold label ok', JSON.stringify(parsePairs('**Merges with:** #12, Owner/Other#3', 'a/b'))
+    === JSON.stringify(['a/b#12', 'owner/other#3']))
+  check('no line, no pairs', parsePairs('Mentions #12 in passing', 'a/b').length === 0)
+
+  const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/magiloom'
+  const feat = reconcile(null, pr({ number: 50, title: 'Feature set 063.', labels: [{ name: 'scheduled-merge' }] }), t0, slot)!
+  check('scheduled-merge PR is a feature, no versions', feat.kind === 'feature' && feat.from === null && feat.repo === SERVER)
+
+  // Server PR seen at 10:05 (slot tomorrow 03:00); Lantern PR seen at 22:05 (slot the
+  // night after). Paired, both must take the LATER slot.
+  const server = { number: 50, title: 'Feature set 063.', html_url: 'u', head: { sha: 's1' },
+    labels: [{ name: 'scheduled-merge' }], body: `Merges with: ${LANTERN}#300`, repo: SERVER }
+  const lantern = { number: 300, title: 'Feature set 302.', html_url: 'u', head: { sha: 'l1' },
+    labels: [{ name: 'scheduled-merge' }], body: `Merges with: ${SERVER}#50`, repo: LANTERN }
+  const a1 = reconcileAll([], [server], t0, slot)
+  const a2 = reconcileAll(a1, [server, lantern], t0 + 12 * 3600_000, slot)
+  const s2 = a2.find(p => p.repo === SERVER)!, l2 = a2.find(p => p.repo === LANTERN)!
+  check('pair shares one slot (the later one)', s2.mergeAt === l2.mergeAt && local(s2.mergeAt) === '2026-11-22 03:00')
+  check('pair is one group', groups(a2).length === 1 && groups(a2)[0]!.length === 2)
+  const unrelated = { ...lantern, number: 301, body: '' }
+  // The server PR still names #300, which isn't scheduled: that ref stays in its group
+  // as an external member (the merge step requires it to be merged or closed).
+  const g3 = groups(reconcileAll([], [server, unrelated], t0, slot))
+  check('an unpaired PR is its own group', g3.length === 2 && g3.some(g => g.length === 1 && g[0] === `${LANTERN}#301`))
+  const held = reconcileAll(a2, [server, { ...lantern, labels: [{ name: 'scheduled-merge' }, { name: 'hold' }] }], t0 + 13 * 3600_000, slot)
+  check('holding one member leaves the other scheduled (and the merge step skips the group)',
+    held.find(p => p.repo === LANTERN)!.phase === 'held' && held.find(p => p.repo === SERVER)!.phase === 'scheduled')
 }
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }

@@ -82,34 +82,80 @@ DR's duplicate chunks.
 default to avoid double-firing while the renderer still evaluates them; flip
 `autoRunCommandTriggers` in `session.ts` once the thin client stops doing so.
 
-### Lootify daily trigger
+### Daily rewards (login rewards + account inventory)
 
-`lootify-cron.ts` fires a `workflow_dispatch` at the [lootify](https://github.com/jackfperryjr/lootify)
-repo at **03:00 America/Chicago**, because GitHub's own `schedule:` can't. Scheduled
-runs sit on a shared best-effort queue that GitHub deprioritises under load, so a
-06:00 cron routinely fired at 10:00; a workflow the run *starts late* can't correct
-for that from the inside. A dispatch through the REST API isn't queued that way, and
-this server is already awake with an accurate clock.
+`rewards-cron.ts` runs at **03:00 America/Chicago** and does what the lootify repo's
+GitHub Action (`elanthia-online/simu-rewards`) used to, plus a stock-take:
 
-DST is handled through `Intl` against the tz database (no dual-cron trick), the
-fired-today marker lives on the volume so a 02:58 redeploy triggers a catch-up rather
-than skipping the day, the wait is re-checked against the wall clock every minute so
-a suspended container can't sleep through it, and failed dispatches retry twice.
-`/admin` shows next/last dispatch and offers **Run now**. `test-lootify-cron.ts`
-asserts the clock arithmetic against real spring-forward/fall-back dates.
+1. **Store reward.** Signs in to store.play.net and claims the subscription bonus
+   (`lib/store-rewards.ts`, the same pages and checks simu-rewards used).
+2. **Login reward, per character.** Lists the account's characters over eAccess
+   (`lib/sge-auth.ts`, the same login players use) and logs each one in
+   (`lib/reward-login.ts`), reading the reward off the welcome text.
+3. **Inventory.** In that same login: `LOOK IN MY PORTAL` (an eddy's contents only
+   show in INVENTORY LIST once the portal has been looked into), `INVENTORY LIST`,
+   `VAULT STANDARD`. Each roundtime is waited out. The reports are read off the raw
+   stream (`lib/holdings-capture.ts`, same items and depths as Lantern's own reader)
+   and filed in the user's **account inventory**, exactly as if they had been typed.
+4. `QUIT`, so the character leaves the game instead of standing link-dead.
 
-Off unless `MAGILOOM_LOOTIFY_ENABLED=1` **and** a GitHub credential is set:
+A character **connected through this server right now is skipped**, because a second
+login would take it over and boot the player (or an overnight Lich run). Characters
+played from a desktop client aren't visible to the server, so they are not skipped.
+
+**Each user sets it up in Lantern** (Settings → Daily rewards, web only): on/off, the
+time (Central), the game, which DR accounts to include, and whether to take stock of
+inventory. Only accounts with a **saved password** (Lantern saves it on each
+successful sign-in, encrypted under `MAGILOOM_SECRET`) can be ticked, so nothing new
+is stored. The tab
+also shows the last run per character and has **Run now**. Settings live in
+`users/<id>/rewards.json`, the last run in `rewards-status.json`.
+
+Runs go through one queue, one user at a time. A day counts as done only when a run
+*finishes*, so a restart mid-run is caught up on boot. Re-running is harmless, since a
+claimed reward is a no-op the second time. `/admin` shows every user who has it on,
+with their last run per character, and **Run now** runs them all. Failures go to
+Discord.
 
 | var | |
 |---|---|
-| `MAGILOOM_GITHUB_APP_ID` + `MAGILOOM_GITHUB_APP_KEY` | **Preferred.** A GitHub App's id and private key (PEM, or base64 of it). The key never expires and the server mints a fresh 1-hour installation token per call — the credential on the wire rotates itself, hourly, with nothing to diarise. Install the App on `lootify` with **Actions: read and write**; the installation id is discovered from the repo (override with `MAGILOOM_GITHUB_APP_INSTALLATION`). |
-| `MAGILOOM_GITHUB_TOKEN` | Fallback: a fine-grained PAT scoped to `lootify` with Actions: read+write. GitHub has no API to renew a PAT, so **this one cannot self-rotate** — it dies on its expiry date and the trigger silently stops. Fine for a first test; move to the App. |
-| `MAGILOOM_LOOTIFY_AT` / `_TZ` | Target time, default `03:00` / `America/Chicago`. |
-| `MAGILOOM_LOOTIFY_REPO` / `_WORKFLOW` / `_REF` | Default `jackfperryjr/lootify` / `lootify.yaml` / `main`. |
-| `MAGILOOM_LOOTIFY_CATCHUP_HOURS` | How late a boot-time catch-up is still worth making, default `6`. |
+| `MAGILOOM_REWARDS_ENABLED` | `1` to offer it at all. Off: no tab in Lantern, nothing runs. |
+| `MAGILOOM_REWARDS_TZ` | The zone users' times are in, default `America/Chicago`. |
+| `MAGILOOM_REWARDS_CATCHUP_HOURS` | How late a missed run is still worth making, default `6`. |
 
-The one failure this can't cover is *this server* being down across 03:00, which is
-why lootify keeps a single late backstop cron that no-ops if a run already succeeded.
+`test-rewards.ts` covers the report reader, the reward lines, the store-page
+extractors, when a run is due, and a whole login against a fake game server.
+`test-daily-clock.ts` asserts the DST clock arithmetic the daily jobs share.
+
+### Scheduled merges (Lich bumps and feature sets)
+
+A merge to this repo redeploys the server and drops every game session, so merges
+happen at an announced time: **02:00 Central**, an hour clear of the 03:00 rewards
+run. `lich-update-cron.ts` polls for open PRs labelled `lich-update` (opened by
+`lich-update-check.yml` after a smoke test) or `scheduled-merge` (feature sets, here
+or in `MAGILOOM_SCHEDULED_MERGE_REPOS`, default `jackfperryjr/magiloom`). Each gets
+the first 02:00 at least 6 hours away; the web app shows a countdown banner for any
+that touch this repo, and admins can **Hold** it there or on `/admin`.
+
+**Paired PRs** merge in the same slot or not at all. A PR whose body has a line
+`Merges with: owner/repo#N` (or `#N` for the same repo) is grouped with that PR. The
+group takes the latest member's slot, and nothing in it merges if any member is held,
+red, unmergeable, or open without the label. A referenced PR that is already merged
+or closed doesn't block.
+
+The server merges through the API with the GitHub App's token (squash, subject
+`<title> (#N)`), not through a workflow: a merge made with a workflow's `GITHUB_TOKEN`
+starts no other workflows, and Lantern's release runs on push to `main`.
+`merge-window.yml` remains for merging one PR by hand. A missed slot moves to the
+next night; a new commit or a released hold restarts the 6-hour notice.
+
+#### GitHub App
+
+`MAGILOOM_GITHUB_APP_ID` + `MAGILOOM_GITHUB_APP_KEY` (PEM, or base64 of it); the
+server mints a fresh 1-hour installation token per call, so nothing needs rotating.
+Install the App on **every watched repo** with Actions, Contents, Pull requests and
+Issues: read and write, and Checks + Commit statuses: read. `MAGILOOM_GITHUB_TOKEN` (a
+fine-grained PAT) is the fallback, and it cannot renew itself.
 
 ### Per-user Lich homes & file editing
 
