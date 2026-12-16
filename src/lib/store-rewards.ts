@@ -67,7 +67,10 @@ function decode(s: string): string {
   return s.replace(/&nbsp;/g, ' ').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&')
 }
-function textOf(html: string): string { return decode(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim() }
+function textOf(html: string): string {
+  for (let prev = ''; prev !== html;) { prev = html; html = html.replace(/<[^>]*>/g, ' ') }
+  return decode(html).replace(/\s+/g, ' ').trim()
+}
 
 function attrOf(tag: string, name: string): string | null {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)

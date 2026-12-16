@@ -41,9 +41,16 @@ export function decodeEntities(s: string): string {
     .replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 }
 
+/** Remove markup until none is left: one pass can leave a tag behind when removing
+ *  another joins its pieces ("<<b>x>"). */
+export function removeTags(s: string): string {
+  for (let prev = ''; prev !== s;) { prev = s; s = s.replace(/<[^>]*>/g, '') }
+  return s
+}
+
 /** A raw line as the player would read it: tags removed, entities decoded. */
 export function stripTags(raw: string): string {
-  return decodeEntities(raw.replace(/<[^>]*>/g, ''))
+  return decodeEntities(removeTags(raw))
 }
 
 export class StreamReader {
