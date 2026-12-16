@@ -1,6 +1,5 @@
-// Shared by every "fire at HH:MM local" job on this server (lootify-cron.ts,
-// lich-update-cron.ts). Extracted from lootify-cron.ts; test-lootify-cron.ts still
-// asserts it against real DST transitions through that module's re-exports.
+// Shared by every "fire at HH:MM local" job on this server (rewards-cron.ts,
+// lich-update-cron.ts). test-daily-clock.ts asserts it against real DST transitions.
 
 // ── Wall-clock arithmetic in a named timezone ───────────────────────────────────
 // Done through Intl rather than a fixed UTC offset so DST is the tz database's
@@ -50,7 +49,7 @@ export function targetOn(t: number, tz: string, hh: number, mm: number): number 
   return instantOf(p.year, p.month, p.day, hh, mm, tz)
 }
 
-/** The next target strictly after `from`. Exported for test-lootify-cron.ts: the DST
+/** The next target strictly after `from`. Exported for test-daily-clock.ts: the DST
  *  behaviour is the whole reason this file does its own clock arithmetic, so it is
  *  worth asserting against real transition dates rather than trusting on read. */
 export function nextAfter(from: number, tz: string, hh: number, mm: number): number {

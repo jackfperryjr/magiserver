@@ -1,7 +1,7 @@
 import { createSign } from 'crypto'
 
 // ── GitHub credentials for server-initiated API calls ───────────────────────────
-// magiserver dispatches workflows in other repos (see lootify-cron.ts), which needs
+// magiserver dispatches workflows (see lich-update-cron.ts), which needs
 // a credential that outlives a deploy. Two are supported, and the difference is
 // entirely about rotation:
 //
@@ -43,7 +43,7 @@ function b64url(v: string | Buffer): string {
  *  APP — the only thing it can do is ask for installation tokens. GitHub caps the
  *  lifetime at 10 minutes; 9 leaves room for clock skew on their side.
  *
- *  Exported for test-lootify-cron.ts: a wrong signature here is a 401 that looks
+ *  Exported for test-daily-clock.ts: a wrong signature here is a 401 that looks
  *  exactly like a wrong key, and the difference is worth being able to tell apart. */
 export function appJwt(appId: string, pem: string): string {
   const now = Math.floor(Date.now() / 1000)
@@ -147,10 +147,10 @@ export function resolveGitHubAuth(repo: string): GitHubAuth | null {
 
 /** Re-enable a workflow. GitHub silently disables every workflow that has a
  *  `schedule:` trigger once a public repo goes 60 days without a commit, and a
- *  disabled workflow refuses workflow_dispatch too — so a quiet repo (lootify only
- *  changes when its job does) stops running with no notice beyond an email. There is
- *  no repo setting to opt out; this PUT is the only lever. It is idempotent (204 on
- *  an already-active workflow) and needs the same Actions: write the dispatch does. */
+ *  disabled workflow refuses workflow_dispatch too — so a quiet repo stops running
+ *  with no notice beyond an email. There is no repo setting to opt out; this PUT is
+ *  the only lever. It is idempotent (204 on an already-active workflow) and needs the
+ *  same Actions: write the dispatch does. */
 export async function enableWorkflow(auth: GitHubAuth, repo: string, workflow: string): Promise<void> {
   const res = await fetch(`${API}/repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/enable`, {
     method: 'PUT',
@@ -203,7 +203,7 @@ export async function dispatchWorkflow(
 /** A REST call to the GitHub API with the given credential. Returns the parsed JSON
  *  (null for an empty 204), throws with the API's own message on any non-2xx. */
 export async function githubRequest(
-  auth: GitHubAuth, method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown,
+  auth: GitHubAuth, method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown,
 ): Promise<unknown> {
   const res = await fetch(`${API}${path}`, {
     method,

@@ -1,13 +1,13 @@
 name: Merge window
 
-# Squash-merges one Lich bump PR, at the time magiserver announced to players.
+# Squash-merges one scheduled PR (a Lich bump or a feature set) BY HAND, with the
+# same guards the server applies.
 #
-# There is deliberately NO schedule here. magiserver (src/lich-update-cron.ts)
-# dispatches this at the 03:00 America/Chicago slot shown in the web app's restart
-# banner, passing the PR number and the head commit the banner was announced for.
-# GitHub's own cron runs hours late under load, and a restart at an hour nobody was
-# told about is the one outcome this whole setup exists to prevent — so a missed
-# night just waits for the next announced slot rather than having a backstop here.
+# The scheduled merges themselves no longer come through here: since set 063
+# magiserver (src/lich-update-cron.ts) merges due PRs at 02:00 America/Chicago
+# directly with its GitHub App token, because it also merges paired Lantern PRs and a
+# merge made with this workflow's GITHUB_TOKEN would not start Lantern's release
+# workflow. This file stays as the manual tool. Note it does NOT merge a PR's pair.
 #
 # Railway deploys on merge to main, so merge time is restart time.
 #
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: "PR number of the lich-update PR to merge"
+        description: "PR number of the lich-update or scheduled-merge PR to merge"
         required: true
       sha:
         description: "Head commit it was announced for (blank = whatever is there now)"
@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Merge the lich-update PR
+      - name: Merge the PR
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -50,7 +50,8 @@ jobs:
 
           [ "$(echo "$pr" | jq -r .state)" = "OPEN" ] || skip "not open"
           [ "$(echo "$pr" | jq -r .isDraft)" = "false" ] || skip "draft"
-          echo "$pr" | jq -e '[.labels[].name] | index("lich-update")' >/dev/null || skip "no lich-update label"
+          echo "$pr" | jq -e '[.labels[].name] | (index("lich-update") or index("scheduled-merge"))' >/dev/null \
+            || skip "no lich-update or scheduled-merge label"
           # The hold may have landed after the server's last look — it still wins.
           if echo "$pr" | jq -e '[.labels[].name] | index("hold")' >/dev/null; then skip "on hold"; fi
 

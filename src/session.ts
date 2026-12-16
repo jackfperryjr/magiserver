@@ -5,6 +5,7 @@ import { CharGenConnection } from './lib/chargen'
 import { CmdScriptEngine } from './lib/cmd-script-engine'
 import { MapStore, type StoredZone } from './lib/map-store'
 import type { HoldingsDoc, HoldingsPut } from './lib/holdings-store'
+import { getRewards, setRewards, runRewardsNow, type RewardsConfig } from './rewards-cron'
 import { LogStore, logSlug } from './lib/log-store'
 import { sgeAuth, type SGELaunchKey } from './lib/sge-auth'
 import {
@@ -589,6 +590,12 @@ export class Session {
       // and character are taken from the client: they only decide where WITHIN this
       // user's own file a report sits, so a wrong value can mislabel the user's own
       // data and nothing else. Contents are bounded and cleaned in the store.
+      // Daily rewards (rewards-cron.ts): this user's schedule and last run. The user
+      // is the session's own; nothing here can reach another user's settings.
+      case 'rewards:get': return getRewards(this.user.userId)
+      case 'rewards:set': return setRewards(this.user.userId, (a[0] ?? {}) as Partial<RewardsConfig>)
+      case 'rewards:run': return runRewardsNow(this.user.userId)
+
       case 'holdings:get':    return this.user.holdings.get()
       case 'holdings:put':    return this.user.holdings.put(a[0] as HoldingsPut)
       case 'holdings:remove': return this.user.holdings.remove(String(a[0] ?? ''), a[1] == null ? undefined : String(a[1]))

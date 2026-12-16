@@ -1,4 +1,4 @@
-/* Clock arithmetic behind the daily lootify dispatch — run: npx tsx test-lootify-cron.ts
+/* Clock arithmetic behind the daily 03:00 jobs (rewards, Lich updates) — run: npx tsx test-daily-clock.ts
  *
  * The point of doing this in the server rather than in GitHub's cron is that 03:00
  * America/Chicago stays 03:00 across a DST transition without anyone maintaining two
@@ -6,7 +6,7 @@
  * dates are the spring-forward and fall-back Sundays, where a naive fixed-offset
  * implementation lands an hour out and nobody notices until the run drifts. */
 import { generateKeyPairSync, createVerify } from 'crypto'
-import { nextAfter, dayKey } from './src/lootify-cron'
+import { nextAfter, dayKey } from './src/lib/zoned-clock'
 import { appJwt, resolveGitHubAuth } from './src/lib/github-app'
 
 const TZ = 'America/Chicago'

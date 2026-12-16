@@ -19,7 +19,9 @@ import { handleProfileSyncPush } from './profile-sync-route'
 import {
   initPush, isPushReady, vapidPublicKey, addSubscription, removeSubscription,
 } from './push'
-import { startLootifyCron, stopLootifyCron, lootifyStatus, triggerLootifyNow } from './lootify-cron'
+import { startRewardsCron, stopRewardsCron, rewardsStatus, triggerRewardsNow } from './rewards-cron'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import {
   startLichUpdateCron, stopLichUpdateCron, lichUpdateStatus, maintenanceNotice,
   setLichUpdateHold, triggerLichCheckNow,
@@ -91,14 +93,15 @@ const accounts = new AccountStore(DATA_DIR, PRO_EMAILS, ADMIN_EMAILS)
 
 initPush(DATA_DIR)
 
-// Daily workflow_dispatch to the lootify repo at 03:00 Central — this server's clock
-// is punctual in a way GitHub's schedule queue is not. Off unless
-// MAGILOOM_LOOTIFY_ENABLED=1 and a GitHub credential is set (see lootify-cron.ts).
-startLootifyCron(DATA_DIR)
+// Daily rewards at 03:00 Central: store reward, every character's login reward, and
+// an inventory/vault stock-take filed in the account inventory. Off unless
+// MAGILOOM_REWARDS_ENABLED=1 (see rewards-cron.ts). Started once the gateway exists,
+// below, because it asks the gateway who is connected.
 
-// Lich bumps: release check at 10:00 Central, merge (= redeploy = restart) at the
-// next 03:00 at least six hours on, announced to clients via /maintenance. Off unless
-// MAGILOOM_LICH_UPDATE_ENABLED=1 and the GitHub App can reach this repo.
+// Scheduled merges: Lich release check at 10:00 Central; Lich bumps and
+// `scheduled-merge` feature PRs (here and paired Lantern PRs) merge at the next 02:00
+// at least six hours on, announced to clients via /maintenance. Off unless
+// MAGILOOM_LICH_UPDATE_ENABLED=1 and the GitHub App can reach the repos.
 startLichUpdateCron(DATA_DIR)
 
 /** An admin-allowlisted account token, or the break-glass admin token. */
@@ -146,11 +149,31 @@ function corsFor(origin: string | undefined): Record<string, string> {
   return headers
 }
 
+// Read once at boot from assets/ (next to src/ and dist/). A missing file just means
+// no icon, never a failed boot.
+const ICONS: Record<string, { type: string; body: Buffer }> = {}
+for (const [path, type] of [
+  ['favicon.ico', 'image/x-icon'], ['favicon-32x32.png', 'image/png'],
+  ['favicon-16x16.png', 'image/png'], ['apple-touch-icon.png', 'image/png'],
+] as const) {
+  try { ICONS['/' + path] = { type, body: readFileSync(join(__dirname, '..', 'assets', path)) } }
+  catch { /* optional */ }
+}
+
 // ── HTTP: health + push endpoints ────────────────────────────────────────────
 const httpServer = createServer((req, res) => {
   const url = new URL(req.url ?? '', 'http://localhost')
   const cors = corsFor(req.headers.origin)
   if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return }
+
+  // Lantern's icon, for /admin's tab (the page links these; browsers also ask for
+  // /favicon.ico on their own).
+  const icon = ICONS[url.pathname]
+  if (icon && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': icon.type, 'Cache-Control': 'public, max-age=86400' })
+    res.end(icon.body)
+    return
+  }
 
   if (url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json', ...cors })
@@ -214,7 +237,7 @@ const httpServer = createServer((req, res) => {
     }
     if (!isAdminBearer(req)) { recordAuthFailure('admin', clientIp(req)); json(401, { ok: false, error: 'Unauthorized' }); return }
     readJson(req)
-      .then(b => setLichUpdateHold((b as { hold?: unknown }).hold === true))
+      .then(b => { const { hold, target } = b as { hold?: unknown; target?: unknown }; return setLichUpdateHold(hold === true, typeof target === 'string' ? target : undefined) })
       .then(r => json(r.ok ? 200 : 409, r))
       .catch(() => json(400, { ok: false, error: 'Bad request.' }))
     return
@@ -226,7 +249,7 @@ const httpServer = createServer((req, res) => {
   // character names — for the operator's eyes only).
   if (url.pathname === '/admin' || url.pathname === '/admin/login' ||
       url.pathname === '/admin/stats' || url.pathname === '/admin/prune' ||
-      url.pathname === '/admin/lootify' || url.pathname === '/admin/lich-check' ||
+      url.pathname === '/admin/rewards' || url.pathname === '/admin/lich-check' ||
       url.pathname === '/admin/invites') {
     if (!ADMIN_ENABLED) { res.writeHead(404, cors); res.end(); return }
     const json = (code: number, body: unknown) => {
@@ -285,12 +308,13 @@ const httpServer = createServer((req, res) => {
       return
     }
 
-    // Fire the lootify dispatch now instead of waiting for tomorrow's 03:00 — the
-    // way to verify a newly configured App/PAT actually has Actions: write, since a
-    // credential that is wrong is otherwise only discovered by a missed morning.
-    if (url.pathname === '/admin/lootify' && req.method === 'POST') {
+    // Run the daily rewards now instead of waiting for tomorrow's 03:00 — the way to
+    // prove the setup (saved passwords, the user, the game code) before a morning
+    // depends on it. Answers when the run starts; the card polls for the outcome.
+    if (url.pathname === '/admin/rewards' && req.method === 'POST') {
       if (!authorized()) { deny(); return }
-      triggerLootifyNow().then(r => json(r.ok ? 200 : 502, r))
+      const r = triggerRewardsNow()
+      json(r.ok ? 200 : 409, r)
       return
     }
 
@@ -331,9 +355,8 @@ const httpServer = createServer((req, res) => {
         // Volume headroom + what Lich logs are costing. The log walk behind this is
         // cached (see disk-usage.ts) because /admin polls every few seconds.
         disk:           diskSnapshot(DATA_DIR),
-        // Whether the daily lootify dispatch is armed, when it last fired, and (with
-        // App auth) the rolling installation-token expiry.
-        lootify:        lootifyStatus(),
+        // The daily rewards run: schedule, progress, and last run's per-character results.
+        rewards:        rewardsStatus(),
         // The Lich bump schedule: pending PR + merge time, last check/merge dispatch.
         lichUpdate:     lichUpdateStatus(),
         // Who may sign up, and which invites have been used.
@@ -524,6 +547,16 @@ function readJson(req: import('http').IncomingMessage): Promise<unknown> {
 
 gateway = attachGateway(httpServer, users, server, ACCOUNTS_ENABLED ? accounts : null)
 
+// Needs the gateway: a character connected through this server is left alone, since a
+// second login would take it over (see rewards-cron.ts).
+startRewardsCron({
+  dataDir: DATA_DIR, users, accounts,
+  isOnline: (name) => {
+    const n = name.toLowerCase()
+    return !!gateway?.snapshot().sessions.some(s => s.gameConnected && s.charName.toLowerCase() === n)
+  },
+})
+
 httpServer.listen(PORT, () => {
   announceBoot(DATA_DIR)
   // eslint-disable-next-line no-console
@@ -600,7 +633,7 @@ pruneTimer.unref()
 
 function shutdown(): void {
   clearInterval(pruneTimer)
-  stopLootifyCron()
+  stopRewardsCron()
   stopLichUpdateCron()
   stopSecurityWatch()
   users.dispose()

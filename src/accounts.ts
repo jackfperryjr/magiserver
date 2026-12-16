@@ -158,6 +158,12 @@ export class AccountStore {
     return !!this.data.emailIndex[email.trim().toLowerCase()]
   }
 
+  /** The account id for an email, for server jobs configured by email (the daily
+   *  rewards run's MAGILOOM_REWARDS_USER). */
+  idForEmail(email: string): string | null {
+    return this.data.emailIndex[email.trim().toLowerCase()] ?? null
+  }
+
   // ── Invites ──────────────────────────────────────────────────────────────────
   /** May this email create an account while signups are invite-only? Invited, or an
    *  admin / pro allowlisted email (those are configured by the operator already). */
