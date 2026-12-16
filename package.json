@@ -14,7 +14,7 @@
     "vapid": "web-push generate-vapid-keys"
   },
   "dependencies": {
-    "web-push": "^3.6.7",
+    "web-push": "^4.0.0",
     "ws": "^8.23.2"
   },
   "devDependencies": {
