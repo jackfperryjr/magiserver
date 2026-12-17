@@ -819,7 +819,7 @@ export class Session {
    *  here so the next push can't silently overwrite (or resurrect) the change. */
   private assertNotSynced(rel: string): void {
     if (this.user.profileSync.isManaged(rel)) {
-      const name = rel.replace(/^profiles[\\/]/, '')
+      const name = rel.replace(/^(profiles|custom)[\\/]/, '')
       throw new Error(`${name} is synced from GitHub — edit it in your repo, or turn GitHub sync off in Settings → Lich.`)
     }
   }

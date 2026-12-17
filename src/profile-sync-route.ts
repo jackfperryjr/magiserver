@@ -3,23 +3,30 @@ import type { UserRegistry } from './user-context'
 import type { AccountStore } from './accounts'
 import { ensureUserScriptsDir } from './lich-home'
 import { writeFile } from './lich-files'
-import { SYNC_TOKEN_RE } from './lib/profile-sync-store'
+import { SYNC_TOKEN_RE, type SyncDir } from './lib/profile-sync-store'
 import { recordAuthFailure } from './security-watch'
 import { clientIp } from './invite-requests'
 
-// ── POST /sync/profiles — a GitHub workflow pushes a repo's setup files here ─────
+// ── POST /sync/profiles — a GitHub workflow pushes a repo's Lich files here ──────
 // Called server-to-server from the user's own Actions run (see the workflow Lantern
 // hands out in Settings → Lich → GitHub sync), so no CORS. Body:
-//   { repo?: "owner/name", commit?: "<sha>", files: [{ name, content }] }
-// Every file is written into the account's profiles/ through lich-files' path jail,
-// overwriting what's there — while sync is on, the repo wins. Files missing from
-// the push are left alone (never deleted), so a bad push can't wipe a setup.
+//   { repo?: "owner/name", commit?: "<sha>", files: [{ dir?, name, content }] }
+// `dir` is "profiles" (setup YAML, the default — older workflows don't send it) or
+// "custom" (the user's own .lic scripts, which Lich loads from scripts/custom/).
+// Every file is written through lich-files' path jail, overwriting what's there —
+// while sync is on, the repo wins. Files missing from the push are left alone
+// (never deleted), so a bad push can't wipe a setup or a script.
 
 const MAX_BODY  = 8 * 1024 * 1024
 const MAX_FILE  = 1024 * 1024
 const MAX_FILES = 200
-// A bare file name — no separators, no leading dot — ending .yaml/.yml.
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,120}\.ya?ml$/
+// Bare file names only — no separators, no leading dot — with the one extension
+// each folder takes.
+const NAME_RE: Record<SyncDir, RegExp> = {
+  profiles: /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,120}\.ya?ml$/,
+  custom:   /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,120}\.lic$/,
+}
+const isSyncDir = (d: unknown): d is SyncDir => d === 'profiles' || d === 'custom'
 
 interface Deps { users: UserRegistry; accounts: AccountStore; dataDir: string }
 
@@ -65,27 +72,34 @@ export async function handleProfileSyncPush(req: IncomingMessage, res: ServerRes
   try { body = JSON.parse(await readBody(req)) }
   catch { reply(res, 400, { ok: false, error: `Body must be JSON under ${MAX_BODY / 1024 / 1024} MB.` }); return }
 
-  const files = Array.isArray(body.files) ? body.files as { name?: unknown; content?: unknown }[] : null
-  if (!files || files.length === 0) { reply(res, 400, { ok: false, error: 'No files in the push.' }); return }
-  if (files.length > MAX_FILES) { reply(res, 400, { ok: false, error: `At most ${MAX_FILES} files per push.` }); return }
+  const raw = Array.isArray(body.files) ? body.files as { dir?: unknown; name?: unknown; content?: unknown }[] : null
+  if (!raw || raw.length === 0) { reply(res, 400, { ok: false, error: 'No files in the push.' }); return }
+  if (raw.length > MAX_FILES) { reply(res, 400, { ok: false, error: `At most ${MAX_FILES} files per push.` }); return }
 
   // Validate everything before writing anything, so a bad push changes nothing.
   const seen = new Set<string>()
-  for (const f of files) {
+  const files: { rel: string; content: string }[] = []
+  for (const f of raw) {
+    const dir = f.dir === undefined ? 'profiles' : f.dir
+    if (!isSyncDir(dir)) { reply(res, 400, { ok: false, error: `Unknown folder: ${JSON.stringify(f.dir)} (profiles or custom).` }); return }
     const name = typeof f.name === 'string' ? f.name : ''
-    if (!NAME_RE.test(name)) { reply(res, 400, { ok: false, error: `Not a setup file name: ${JSON.stringify(f.name)}` }); return }
-    if (typeof f.content !== 'string') { reply(res, 400, { ok: false, error: `${name}: content must be text.` }); return }
-    if (Buffer.byteLength(f.content) > MAX_FILE) { reply(res, 400, { ok: false, error: `${name} is over 1 MB.` }); return }
-    if (seen.has(name.toLowerCase())) { reply(res, 400, { ok: false, error: `${name} appears twice.` }); return }
-    seen.add(name.toLowerCase())
+    if (!NAME_RE[dir].test(name)) {
+      reply(res, 400, { ok: false, error: `Not a ${dir === 'profiles' ? 'setup file' : '.lic script'} name: ${JSON.stringify(f.name)}` }); return
+    }
+    const rel = `${dir}/${name}`
+    if (typeof f.content !== 'string') { reply(res, 400, { ok: false, error: `${rel}: content must be text.` }); return }
+    if (Buffer.byteLength(f.content) > MAX_FILE) { reply(res, 400, { ok: false, error: `${rel} is over 1 MB.` }); return }
+    if (seen.has(rel.toLowerCase())) { reply(res, 400, { ok: false, error: `${rel} appears twice.` }); return }
+    seen.add(rel.toLowerCase())
+    files.push({ rel, content: f.content })
   }
 
   const scripts = ensureUserScriptsDir(deps.dataDir, user.userId)
   const written: string[] = []
   try {
-    for (const f of files as { name: string; content: string }[]) {
-      writeFile(scripts, `profiles/${f.name}`, f.content)
-      written.push(f.name)
+    for (const f of files) {
+      writeFile(scripts, f.rel, f.content)
+      written.push(f.rel)
     }
   } catch (e) {
     reply(res, 500, { ok: false, error: `Write failed after ${written.length} file(s): ${String(e)}` })
