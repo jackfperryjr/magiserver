@@ -3,12 +3,13 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
-// ── GitHub → Lantern profile sync (per account, opt-in) ─────────────────────────
-// Lets a user keep their <Char>-setup.yaml files in their own GitHub repo and have a
-// workflow there push them here on every merge. While sync is ON the repo is the
-// source of truth: each push overwrites the matching files in the user's profiles/
-// dir, and those files are locked against edits from Lantern so the next push can't
-// silently throw an edit away.
+// ── GitHub → Lantern Lich-file sync (per account, opt-in) ───────────────────────
+// Lets a user keep their <Char>-setup.yaml files (profiles/) and their own .lic
+// scripts (custom/) in their own GitHub repo and have a workflow there push them
+// here on every merge. While sync is ON the repo is the source of truth: each push
+// overwrites the matching files in the user's script dir, and those files are
+// locked against edits from Lantern so the next push can't silently throw an edit
+// away.
 //
 // Auth is a per-account SYNC TOKEN, separate from the login token: it is stored as
 // a GitHub Actions secret, so it must only be able to do this one thing. Format
@@ -23,7 +24,19 @@ export interface SyncRecord {
   at:      number
   commit?: string
   repo?:   string
-  files:   string[]   // profile file names written by this push
+  /** Files written by this push, as "profiles/<name>" / "custom/<name>". Records
+   *  from before custom/ sync hold bare profile names; normalize() reads those as
+   *  profiles/. */
+  files:   string[]
+}
+
+export type SyncDir = 'profiles' | 'custom'
+
+/** A stored or asked-about path in canonical form: forward slashes, and a bare
+ *  name (the pre-custom/ record format) meaning profiles/<name>. */
+const normalize = (rel: string): string => {
+  const r = rel.trim().replace(/\\/g, '/')
+  return r.includes('/') ? r : `profiles/${r}`
 }
 
 export interface ProfileSyncStatus {
@@ -32,7 +45,8 @@ export interface ProfileSyncStatus {
   tokenHint?:      string   // last 4 hex chars, so the UI can say which token is live
   tokenCreatedAt?: number
   lastSync?:       SyncRecord
-  /** Files currently locked to the repo (empty while sync is off). */
+  /** Files currently locked to the repo, as "profiles/<name>" / "custom/<name>"
+   *  (empty while sync is off). */
   managed:         string[]
 }
 
@@ -74,8 +88,8 @@ export class ProfileSyncStore extends EventEmitter {
       enabled:  d.enabled,
       hasToken: !!d.tokenHash,
       ...(d.tokenHint ? { tokenHint: d.tokenHint, tokenCreatedAt: d.tokenCreatedAt } : {}),
-      ...(d.lastSync ? { lastSync: d.lastSync } : {}),
-      managed: d.enabled ? (d.lastSync?.files ?? []) : [],
+      ...(d.lastSync ? { lastSync: { ...d.lastSync, files: d.lastSync.files.map(normalize) } } : {}),
+      managed: d.enabled ? (d.lastSync?.files ?? []).map(normalize) : [],
     }
   }
 
@@ -111,16 +125,15 @@ export class ProfileSyncStore extends EventEmitter {
 
   get enabled(): boolean { return this.data.enabled }
 
-  /** Is `rel` ("profiles/<name>") currently owned by the repo? */
+  /** Is `rel` ("profiles/<name>" or "custom/<name>") currently owned by the repo? */
   isManaged(rel: string): boolean {
     if (!this.data.enabled) return false
-    const m = /^profiles[\\/]([^\\/]+)$/.exec(rel.trim())
-    if (!m) return false
-    const name = m[1]!.toLowerCase()
-    return (this.data.lastSync?.files ?? []).some(f => f.toLowerCase() === name)
+    if (!/^(profiles|custom)[\\/][^\\/]+$/.test(rel.trim())) return false
+    const want = normalize(rel).toLowerCase()
+    return (this.data.lastSync?.files ?? []).some(f => normalize(f).toLowerCase() === want)
   }
 
-  /** Each push is a full snapshot of the repo's profiles, so it REPLACES the list. */
+  /** Each push is a full snapshot of the repo's synced files, so it REPLACES the list. */
   recordSync(rec: SyncRecord): void {
     this.data.lastSync = rec
     this.save()
