@@ -6,6 +6,7 @@ import type { UserRegistry } from './user-context'
 import type { AccountStore } from './accounts'
 import { recordAuthFailure } from './security-watch'
 import { clientIp } from './invite-requests'
+import { maintenanceChanges } from './lich-update-cron'
 
 // ── Wire protocol ──────────────────────────────────────────────────────────────
 // A tiny JSON envelope that mirrors Electron's IPC:
@@ -173,6 +174,13 @@ export function attachGateway(
         ws.send(JSON.stringify({ t: 'event', channel, args }))
       }
     }
+
+    // Scheduled-restart banner: say the moment the notice changes, so the client
+    // re-reads /maintenance (with its own auth) instead of waiting for its poll.
+    // Every client gets it, signed in or not, game connected or still on the login screen.
+    const onMaintenance = () => emit('maintenance:changed')
+    maintenanceChanges.on('change', onMaintenance)
+    ws.on('close', () => maintenanceChanges.off('change', onMaintenance))
 
     // Attach to the session for this key (creating it if new). Multiple clients may
     // attach to one session (a device watching another) — events broadcast to all, so
