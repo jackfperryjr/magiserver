@@ -1,7 +1,8 @@
 # Dependency updates. Security fixes arrive on their own as soon as an advisory is
 # published (repo setting: Dependabot security updates); this file adds weekly
 # version updates for the gateway's npm packages, the workflows' actions, and the
-# Docker base image. They're reviewed and merged by hand, like every change here.
+# Docker base image. Minor and patch updates (npm, actions) are queued for the 02:00
+# merge slot by dependabot-merge.yml; majors and the base image are merged by hand.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -14,6 +15,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Tracks the Node major the Dockerfile installs (24), not the newest one.
+      # Move it by hand together with the runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -23,8 +29,10 @@ updates:
       time: "06:00"
       timezone: America/Chicago
     groups:
+      # Majors come as their own PRs so they don't hold back the rest.
       actions:
         patterns: ["*"]
+        update-types: [minor, patch]
 
   # The ruby base image (OS packages come with it). Lich itself is pinned by tag in
   # the Dockerfile and has its own watcher, lich-update-check.yml.
