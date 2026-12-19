@@ -1,4 +1,5 @@
 import { notify, adminLink, when } from './discord-notify'
+import { EventEmitter } from 'events'
 import { join } from 'path'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { resolveGitHubAuth, dispatchWorkflow, githubRequest, type GitHubAuth } from './lib/github-app'
@@ -48,7 +49,9 @@ import { nextAfter, parseHHMM } from './lib/zoned-clock'
 //   • the merge re-reads every PR first and refuses a moved head commit.
 
 const STATE_FILE = 'lich-update.json'
-const POLL_MS = 5 * 60_000
+// Two GitHub calls a scan (one PR list per watched repo), so a minute is cheap, and
+// it's most of how long a newly labelled PR takes to reach the banner.
+const POLL_MS = 60_000
 const MAX_SLEEP_MS = 60_000
 const RETRY_DELAYS_MS = [30_000, 120_000]
 /** How long after the slot a merge may still start — covers retries and a late
@@ -161,6 +164,21 @@ function loadState(): void {
 function saveState(): void {
   try { writeFileSync(statePath, JSON.stringify(state, null, 2)) }
   catch (err) { log(`could not persist state: ${String(err)}`) }
+  announceNotice()
+}
+
+/** Emits 'change' whenever the banner feed (maintenanceNotice, for players or for
+ *  admins) differs from the last one announced. The gateway relays it to every open
+ *  web client as `maintenance:changed`, and each re-reads GET /maintenance with its
+ *  own credentials, so a new, held or merging slot shows without a page refresh. */
+export const maintenanceChanges = new EventEmitter()
+maintenanceChanges.setMaxListeners(0)   // one listener per connected client
+let lastNotice = ''
+function announceNotice(): void {
+  const k = JSON.stringify([maintenanceNotice(false), maintenanceNotice(true)])
+  if (k === lastNotice) return
+  lastNotice = k
+  maintenanceChanges.emit('change')
 }
 
 function time(s: string, fallback: string, name: string): { hh: number; mm: number } {
