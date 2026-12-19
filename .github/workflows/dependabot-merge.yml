@@ -1,0 +1,37 @@
+name: Dependabot merge
+
+# Queues Dependabot's minor and patch updates (npm and GitHub Actions) for the 02:00
+# Central merge slot by adding the `scheduled-merge` label. The server merges labelled
+# PRs only once every check is green, after announcing the restart, so a red update
+# waits rather than landing.
+#
+# Major versions and the Docker base image get no label: they still need a person, and
+# get rolled into a feature set. To stop a queued update, add `hold` (or press Hold in
+# /admin). Removing the label doesn't stick: Dependabot rebases re-run this workflow.
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  queue:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the update
+        id: meta
+        uses: dependabot/fetch-metadata@v3
+
+      # A grouped PR reports its biggest bump, so one major in a group keeps it manual.
+      - name: Queue minor and patch updates
+        if: >-
+          (steps.meta.outputs.update-type == 'version-update:semver-minor' ||
+           steps.meta.outputs.update-type == 'version-update:semver-patch') &&
+          (steps.meta.outputs.package-ecosystem == 'npm_and_yarn' ||
+           steps.meta.outputs.package-ecosystem == 'github_actions')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: gh pr edit "$PR" --add-label scheduled-merge
+
