@@ -16,14 +16,21 @@ import { nextAfter, parseHHMM } from './lib/zoned-clock'
 //   every 5 min    look for open PRs labelled `lich-update` (this repo) or
 //                  `scheduled-merge` (any watched repo — feature sets here, and the
 //                  Lantern PRs that depend on them). The first sighting of each fixes
-//                  its merge time: the first 02:00 Central at least MIN_NOTICE hours
-//                  away. A slot touching this repo goes on the /maintenance feed,
-//                  which the web app turns into a countdown banner.
+//                  its merge time (see SLOTS below). A slot touching this repo goes
+//                  on the /maintenance feed, which the web app turns into a
+//                  countdown banner.
 //   02:00 Central  merge everything due, through the GitHub API with the App's
 //                  token. Railway deploys on merge; the restart follows.
 //
 // 02:00 because the daily rewards run is at 03:00: an hour is plenty for a deploy
 // to finish, so the two never meet.
+//
+// SLOTS: the notice period is about the restart, so only a server deployment needs
+// one. A PR to this repo takes the first 02:00 at least MIN_NOTICE hours away,
+// unless a deployment is already scheduled for the next 02:00: then it rides that
+// one, however close it is. The restart is already announced, so later PRs don't
+// need their own notice. A PR to any other repo restarts nothing and takes the next
+// 02:00 outright.
 //
 // PAIRED PRs: a PR whose body says `Merges with: owner/repo#N` (or `#N` for the same
 // repo) is merged in the SAME slot as that PR, or not at all. A Lantern change that
@@ -41,9 +48,12 @@ import { nextAfter, parseHHMM } from './lib/zoned-clock'
 //
 // The promise is kept in both directions — nothing merges at a time the banner did
 // not announce:
-//   • a new commit on a PR reschedules it from scratch, so the notice restarts;
+//   • a new commit on a PR reschedules it from scratch: it keeps the next 02:00 only
+//     if a server deployment is still announced for it (SLOTS), or else the notice
+//     restarts;
 //   • a `hold` label (the admin's Hold button, or set by hand) pauses it, and
-//     releasing the hold reschedules from scratch too;
+//     releasing the hold reschedules from scratch too. A held PR is no deployment
+//     for others to join;
 //   • a missed slot (this server was down at 02:00) is NOT caught up — it moves to
 //     the next night, past the grace window;
 //   • the merge re-reads every PR first and refuses a moved head commit.
@@ -249,7 +259,7 @@ async function openScheduled(): Promise<GhPull[]> {
  * announced, decide what to announce next. Exported for the test — every rule about
  * when a single schedule moves lives here.
  */
-export function reconcile(prev: Pending | null, pr: GhPull | null, now: number, slot: (from: number) => number): Pending | null {
+export function reconcile(prev: Pending | null, pr: GhPull | null, now: number, slot: (from: number, repo: string) => number): Pending | null {
   if (!pr) {
     // The PR merged (or closed) under us. While a merge we did is in flight the
     // restart is still coming, so keep saying so until it lands or times out.
@@ -265,20 +275,20 @@ export function reconcile(prev: Pending | null, pr: GhPull | null, now: number, 
   }
 
   const fresh = !prev || prev.pr !== pr.number || prev.sha !== pr.head.sha
-  if (fresh) return { ...base, mergeAt: slot(now), phase: held ? 'held' : 'scheduled', mergingSince: null }
+  if (fresh) return { ...base, mergeAt: slot(now, repo), phase: held ? 'held' : 'scheduled', mergingSince: null }
   if (held) return { ...prev, ...base, phase: 'held', mergingSince: null }
   // Hold released: a fresh notice period, never "merging in 4 minutes" out of nowhere.
-  if (prev.phase === 'held') return { ...prev, ...base, mergeAt: slot(now), phase: 'scheduled' }
+  if (prev.phase === 'held') return { ...prev, ...base, mergeAt: slot(now, repo), phase: 'scheduled' }
   if (prev.phase === 'merging') {
     // Still open long after the merge — it was refused or failed. Try again on the
     // next slot, with the usual notice.
     if (prev.mergingSince != null && now - prev.mergingSince > MERGING_TIMEOUT_MS) {
-      return { ...prev, ...base, mergeAt: slot(now), phase: 'scheduled', mergingSince: null }
+      return { ...prev, ...base, mergeAt: slot(now, repo), phase: 'scheduled', mergingSince: null }
     }
     return { ...prev, ...base }
   }
   // Missed the slot entirely (server down across it): next night, not now.
-  if (now > prev.mergeAt + GRACE_MS) return { ...prev, ...base, mergeAt: slot(now) }
+  if (now > prev.mergeAt + GRACE_MS) return { ...prev, ...base, mergeAt: slot(now, repo) }
   return { ...prev, ...base }
 }
 
@@ -306,20 +316,29 @@ export function groups(pending: Pending[]): string[][] {
 
 /** Pure: the full schedule from the previous one and what's open now. Each PR is
  *  reconciled on its own, then every group's scheduled members are moved to the
- *  group's latest slot, so the pair is announced — and merged — as one. */
-export function reconcileAll(prev: Pending[], prs: GhPull[], now: number, slot: (from: number) => number): Pending[] {
+ *  group's latest slot, so the pair is announced — and merged — as one.
+ *  `slot` is the noticed slot (a new server deployment); `soonest` is the next
+ *  merge time with no notice, which other repos take, and which a server PR takes
+ *  when a server deployment is already scheduled for it (see SLOTS above). */
+export function reconcileAll(prev: Pending[], prs: GhPull[], now: number, slot: (from: number) => number,
+                             soonest: (from: number) => number = from => slotFor(from, TZ, mergeTime(), 0)): Pending[] {
+  const deploys = new Set(prev.filter(p => p.repo === REPO && p.phase === 'scheduled' && p.mergeAt > now).map(p => p.mergeAt))
+  const pick = (from: number, repo: string): number => {
+    const next = soonest(from)
+    return repo !== REPO || deploys.has(next) ? next : slot(from)
+  }
   const prevBy = new Map(prev.map(p => [pKey(p), p]))
   const next: Pending[] = []
   const seen = new Set<string>()
   for (const pr of prs) {
     const k = keyOf(pr.repo ?? REPO, pr.number)
     seen.add(k)
-    const p = reconcile(prevBy.get(k) ?? null, pr, now, slot)
+    const p = reconcile(prevBy.get(k) ?? null, pr, now, pick)
     if (p) next.push(p)
   }
   for (const p of prev) {
     if (seen.has(pKey(p))) continue
-    const kept = reconcile(p, null, now, slot)
+    const kept = reconcile(p, null, now, pick)
     if (kept) next.push(kept)
   }
   const by = new Map(next.map(p => [pKey(p), p]))

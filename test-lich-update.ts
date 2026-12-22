@@ -18,6 +18,7 @@ const local = (t: number): string => `${dayKey(t, TZ)} ${new Intl.DateTimeFormat
   timeZone: TZ, hour12: false, hour: '2-digit', minute: '2-digit',
 }).format(t)}`
 const slot = (from: number): number => slotFor(from, TZ, AT, SIX_H)
+const soonest = (from: number): number => slotFor(from, TZ, AT, 0)
 
 // ── slot math ──
 {
@@ -98,16 +99,23 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
   const feat = reconcile(null, pr({ number: 50, title: 'Feature set 063.', labels: [{ name: 'scheduled-merge' }] }), t0, slot)!
   check('scheduled-merge PR is a feature, no versions', feat.kind === 'feature' && feat.from === null && feat.repo === SERVER)
 
-  // Server PR seen at 10:05 (slot tomorrow 03:00); Lantern PR seen at 22:05 (slot the
-  // night after). Paired, both must take the LATER slot.
+  // Server PR seen at 10:05 (slot tomorrow 03:00); Lantern PR seen at 22:05. Lantern
+  // restarts nothing, so it needs no notice: the pair keeps tomorrow 03:00.
   const server = { number: 50, title: 'Feature set 063.', html_url: 'u', head: { sha: 's1' },
     labels: [{ name: 'scheduled-merge' }], body: `Merges with: ${LANTERN}#300`, repo: SERVER }
   const lantern = { number: 300, title: 'Feature set 302.', html_url: 'u', head: { sha: 'l1' },
     labels: [{ name: 'scheduled-merge' }], body: `Merges with: ${SERVER}#50`, repo: LANTERN }
-  const a1 = reconcileAll([], [server], t0, slot)
-  const a2 = reconcileAll(a1, [server, lantern], t0 + 12 * 3600_000, slot)
+  const a1 = reconcileAll([], [server], t0, slot, soonest)
+  const a2 = reconcileAll(a1, [server, lantern], t0 + 12 * 3600_000, slot, soonest)
   const s2 = a2.find(p => p.repo === SERVER)!, l2 = a2.find(p => p.repo === LANTERN)!
-  check('pair shares one slot (the later one)', s2.mergeAt === l2.mergeAt && local(s2.mergeAt) === '2026-11-22 03:00')
+  check('pair shares one slot', s2.mergeAt === l2.mergeAt && local(s2.mergeAt) === '2026-11-21 03:00')
+  // The other way round: Lantern first (no notice), server seen at 22:05 with no
+  // deployment to join. The pair takes the server's noticed slot, the later one.
+  const b1 = reconcileAll([], [lantern], t0 + 12 * 3600_000, slot, soonest)
+  check('a Lantern PR alone takes the next slot, notice or not', local(b1[0]!.mergeAt) === '2026-11-21 03:00')
+  const b2 = reconcileAll(b1, [lantern, server], t0 + 12 * 3600_000 + 60_000, slot, soonest)
+  check('…but paired with a new server deployment, both take its noticed (later) slot',
+    b2.every(p => local(p.mergeAt) === '2026-11-22 03:00'))
   check('pair is one group', groups(a2).length === 1 && groups(a2)[0]!.length === 2)
   const unrelated = { ...lantern, number: 301, body: '' }
   // The server PR still names #300, which isn't scheduled: that ref stays in its group
@@ -117,6 +125,35 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
   const held = reconcileAll(a2, [server, { ...lantern, labels: [{ name: 'scheduled-merge' }, { name: 'hold' }] }], t0 + 13 * 3600_000, slot)
   check('holding one member leaves the other scheduled (and the merge step skips the group)',
     held.find(p => p.repo === LANTERN)!.phase === 'held' && held.find(p => p.repo === SERVER)!.phase === 'scheduled')
+}
+
+// ── joining a deployment already scheduled ──
+{
+  const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/magiloom'
+  const sp = (n: number, o: Record<string, unknown> = {}) => ({ number: n, title: `Feature set ${n}.`, html_url: 'u',
+    head: { sha: `s${n}` }, labels: [{ name: 'scheduled-merge' }], body: '', repo: SERVER, ...o })
+  const late = t0 + 12 * 3600_000                    // 22:05 CST: tonight's 03:00 is under 6h away
+  const tonight = reconcileAll([], [sp(60)], t0, slot, soonest)
+  check('a deployment seen at 10:05 is tonight', local(tonight[0]!.mergeAt) === '2026-11-21 03:00')
+
+  const joined = reconcileAll(tonight, [sp(60), sp(61)], late, slot, soonest)
+  check('a server PR seen at 22:05 rides tonight\'s deployment', joined.every(p => local(p.mergeAt) === '2026-11-21 03:00'))
+  const lich = reconcileAll(tonight, [sp(60), pr({ number: 62, repo: SERVER })], late, slot, soonest)
+  check('…a Lich bump too', lich.every(p => local(p.mergeAt) === '2026-11-21 03:00'))
+
+  check('with no deployment scheduled, a server PR at 22:05 still needs the notice',
+    local(reconcileAll([], [sp(61)], late, slot, soonest)[0]!.mergeAt) === '2026-11-22 03:00')
+  const lanternOnly = reconcileAll([], [sp(300, { repo: LANTERN })], t0, slot, soonest)
+  check('a Lantern-only slot is no deployment to join',
+    local(reconcileAll(lanternOnly, [sp(300, { repo: LANTERN }), sp(61)], late, slot, soonest).find(p => p.pr === 61)!.mergeAt) === '2026-11-22 03:00')
+  const held = reconcileAll(tonight, [sp(60, { labels: [{ name: 'scheduled-merge' }, { name: 'hold' }] })], t0 + 3600_000, slot, soonest)
+  check('a held deployment is no deployment to join',
+    local(reconcileAll(held, [sp(60, { labels: [{ name: 'scheduled-merge' }, { name: 'hold' }] }), sp(61)], late, slot, soonest)
+      .find(p => p.pr === 61)!.mergeAt) === '2026-11-22 03:00')
+  const recommit = reconcileAll(tonight, [sp(60, { head: { sha: 'new' } })], late, slot, soonest)
+  check('a new commit on a deployment PR keeps tonight (the restart is already announced)', local(recommit[0]!.mergeAt) === '2026-11-21 03:00')
+  const after = reconcileAll(tonight, [sp(60), sp(61)], tonight[0]!.mergeAt + 30 * 60_000, slot, soonest)
+  check('once tonight has passed, nothing joins it', after.find(p => p.pr === 61)!.mergeAt > tonight[0]!.mergeAt + 20 * 3600_000)
 }
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }
