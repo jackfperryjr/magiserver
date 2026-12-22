@@ -110,11 +110,11 @@ const P = '<prompt time="1">&gt;</prompt>\n'
   check('a Lich script echo marks its block as a response', h.shown.length === 0)
 }
 {
-  // Speeding up while ignored and unsolicited: shown despite the ignore.
+  // Marked Not a prompt: never shown or alerted, even unsolicited and speeding up.
   const key = 'a small sprite flits up to you and says, "please type respond to show you are here."'
   const h = harness({ ignores: [key] })
-  for (const t of [0, 60_000, 100_000, 125_000]) h.w.feed(CHECK + P, T0 + t)
-  check('ignored, unsolicited, speeding up → shown and alerted', h.shown.length === 1 && h.alerts.length === 1 && h.shown[0].overrode)
+  for (const t of [0, 60_000, 100_000, 125_000, 135_000, 140_000]) h.w.feed(CHECK + P, T0 + t)
+  check('marked Not a prompt, speeding up → never shown or alerted', h.shown.length === 0 && h.alerts.length === 0)
 }
 {
   const h = harness({ attached: false })
@@ -158,7 +158,7 @@ const P = '<prompt time="1">&gt;</prompt>\n'
   check('…and an unrelated command does not answer it', h.w.pendingPrompt(T0 + 2000) !== null)
 }
 {
-  // A staff SEND: through ignores and a recent command, even on another stream.
+  // A staff SEND: through Not a prompt and a recent command, even on another stream.
   const h = harness({ attached: true, ignores: ['[send] are you there?'] })
   h.w.command('look', T0)
   h.w.feed('<pushStream id="thoughts"/>[SEND] Are you there?\n' + P, T0 + 100)
