@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "web-push": "^4.0.0",
-    "ws": "^8.23.2"
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
