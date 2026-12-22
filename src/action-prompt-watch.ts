@@ -89,7 +89,7 @@ export class ActionPromptWatch {
       key: TEST_KEY, command: 'respond', test: true,
       text: 'This is a test from Lantern. A real prompt would appear here: "Type RESPOND to show you are here."',
       seen: 1, level: 1, firstAt: now, lastAt: now,
-      overrode: false, escalating: false, stillRepeating: false, urgent: false, context: [],
+      escalating: false, stillRepeating: false, urgent: false, context: [],
     }
     this.pending = p
     this.hooks.show(p)
