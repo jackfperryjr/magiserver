@@ -1,7 +1,7 @@
 {
   "name": "magiloom-server",
   "version": "0.0.0",
-  "description": "Headless Magiloom backend — hosts the DragonRealms game connection, Lich, and script engine over WebSocket for the PWA / remote clients.",
+  "description": "Headless L4NT3RN backend — hosts the DragonRealms game connection, Lich, and script engine over WebSocket for the PWA / remote clients.",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
