@@ -6,7 +6,7 @@
 //
 // Kept as a string constant (no build step, no external assets) so it ships with the
 // server and stays same-origin with the data it fetches. Palette mirrors the
-// magiloom.com landing page for a consistent look.
+// l4nt3rn.app landing page for a consistent look.
 
 export const ADMIN_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -14,7 +14,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
-<title>Magiloom · Server Metrics</title>
+<title>L4NT3RN · Server Metrics</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico" />
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
@@ -144,7 +144,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
 
 <div id="gate" class="gate" style="display:none">
   <h1>MAGILOOM</h1>
-  <p>Server metrics — sign in with your Magiloom admin account.</p>
+  <p>Server metrics — sign in with your L4NT3RN admin account.</p>
   <input id="email" type="email" placeholder="Email" autocomplete="username" />
   <input id="pass" type="password" placeholder="Password" autocomplete="current-password" />
   <button id="go">Sign in</button>
@@ -188,7 +188,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
       </div>
       <div class="disk-legend">
         <span><i style="background:var(--accent)"></i>Lich logs <b id="d-logs">–</b></span>
-        <span><i style="background:#d96ba8"></i>Lantern logs <b id="d-lantern">–</b></span>
+        <span><i style="background:#d96ba8"></i>L4NT3RN logs <b id="d-lantern">–</b></span>
         <span><i style="background:#3fb0c9"></i>Lich maps <b id="d-maps">–</b></span>
         <span><i id="d-other-sw" style="background:var(--green)"></i>Other used <b id="d-other">–</b></span>
         <span><i style="background:var(--panel);border:1px solid var(--border-hi)"></i>Free <b id="d-free">–</b></span>

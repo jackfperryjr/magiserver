@@ -331,7 +331,7 @@ async function runUser(userId: string, reason: string): Promise<void> {
     const password = decryptString(passwords[account]!)
     if (password == null) {
       results.push({ account, store: { ok: false, message: 'skipped' }, characters: [],
-        error: 'the saved password could not be read (the server key changed?) — sign in to this account in Lantern again' })
+        error: 'the saved password could not be read (the server key changed?) — sign in to this account in L4NT3RN again' })
       continue
     }
     results.push(await runAccount(userId, cfg, account, password,

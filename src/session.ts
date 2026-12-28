@@ -804,7 +804,7 @@ export class Session {
   /** The signed-in Magiloom account id, or throw — sync tokens are minted per account. */
   private requireAccountId(): string {
     const id = /^acct-(.+)$/.exec(this.user.userId)?.[1]
-    if (!id || !this.server.accounts) throw new Error('Sign in to a Magiloom account to use GitHub sync.')
+    if (!id || !this.server.accounts) throw new Error('Sign in to a L4NT3RN account to use GitHub sync.')
     return id
   }
 

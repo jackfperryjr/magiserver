@@ -115,7 +115,7 @@ function isAdminBearer(req: import('http').IncomingMessage): boolean {
 
 // ── CORS ────────────────────────────────────────────────────────────────────────
 // MAGILOOM_ALLOW_ORIGIN takes a COMMA-SEPARATED list, e.g.
-//   https://magiloom.com,http://localhost:5180,http://localhost:5181
+//   https://l4nt3rn.app,http://localhost:5180,http://localhost:5181
 // and the matching origin is echoed back. A single fixed value used to be sent to
 // every caller, which meant the deployed site worked and nothing else did: running
 // the web app or the tools site against the real server from a dev port failed at
@@ -206,7 +206,7 @@ const httpServer = createServer((req, res) => {
   }
 
   // ── Public live stats — aggregate counts only, NO character names ──────────────
-  // Drives the "N adventurers online" indicator on the magiloom.com landing page.
+  // Drives the "N adventurers online" indicator on the l4nt3rn.app landing page.
   // Safe to expose: it reveals nothing about who is connected, only how many.
   if (url.pathname === '/stats' && req.method === 'GET') {
     const snap = gateway?.snapshot()
@@ -411,7 +411,7 @@ const httpServer = createServer((req, res) => {
       readJson(req).then((b) => {
         const { email, password } = b as { email?: string; password?: string }
         if (!OPEN_SIGNUPS && !accounts.canRegister(email ?? '')) {
-          json(403, { ok: false, inviteOnly: true, error: 'Lantern is invite-only right now. Reach out to request access.' })
+          json(403, { ok: false, inviteOnly: true, error: 'L4NT3RN is invite-only right now. Reach out to request access.' })
           return
         }
         const r = accounts.register(email ?? '', password ?? '')
@@ -438,7 +438,7 @@ const httpServer = createServer((req, res) => {
     return
   }
 
-  // ── Log access for the web analyzer (magiloom.com/tools) ──────────────────────
+  // ── Log access for the web analyzer (l4nt3rn.app/tools) ──────────────────────
   // Read-only access to the signed-in account's OWN logs, so the analyzer can pull
   // every character's history into one place instead of asking people to find files
   // on disk. Three things make this safe to expose:

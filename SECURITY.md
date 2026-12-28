@@ -1,6 +1,6 @@
 # Security policy
 
-This is the server behind the Lantern web app: the WebSocket gateway, accounts, push notifications, and hosted Lich sessions.
+This is the server behind the L4NT3RN web app: the WebSocket gateway, accounts, push notifications, and hosted Lich sessions.
 
 ## Reporting a vulnerability
 

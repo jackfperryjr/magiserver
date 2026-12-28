@@ -87,7 +87,7 @@ export class ActionPromptWatch {
   test(now = Date.now()): void {
     const p: ShownPrompt = {
       key: TEST_KEY, command: 'respond', test: true,
-      text: 'This is a test from Lantern. A real prompt would appear here: "Type RESPOND to show you are here."',
+      text: 'This is a test from L4NT3RN. A real prompt would appear here: "Type RESPOND to show you are here."',
       seen: 1, level: 1, firstAt: now, lastAt: now,
       escalating: false, stillRepeating: false, urgent: false, context: [],
     }

@@ -60,11 +60,11 @@ export async function handleProfileSyncPush(req: IncomingMessage, res: ServerRes
   const user = account ? deps.users.get(`acct-${account.id}`) : null
   if (!m || !user || !user.profileSync.verify(m[2]!)) {
     recordAuthFailure('sync', clientIp(req))
-    reply(res, 401, { ok: false, error: 'Invalid sync token. Generate a new one in Lantern → Settings → Lich → GitHub sync.' })
+    reply(res, 401, { ok: false, error: 'Invalid sync token. Generate a new one in L4NT3RN → Settings → Lich → GitHub sync.' })
     return
   }
   if (!user.profileSync.enabled) {
-    reply(res, 403, { ok: false, error: 'GitHub sync is turned off for this account. Turn it on in Lantern → Settings → Lich.' })
+    reply(res, 403, { ok: false, error: 'GitHub sync is turned off for this account. Turn it on in L4NT3RN → Settings → Lich.' })
     return
   }
 

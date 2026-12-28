@@ -1,6 +1,6 @@
 # Magiloom Server
 
-The headless backend for Magiloom — the desktop app's `src/main` process, minus
+The headless backend for L4NT3RN — the desktop app's `src/main` process, minus
 Electron, exposed over WebSocket. It lets a **PWA** (or the desktop app in a future
 "remote" mode) drive DragonRealms without installing anything locally, and it's
 where **Lich runs remotely**.
