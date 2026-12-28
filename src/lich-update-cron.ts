@@ -76,7 +76,7 @@ const ENABLED        = process.env['MAGILOOM_LICH_UPDATE_ENABLED'] === '1'
 const REPO           = process.env['MAGILOOM_LICH_UPDATE_REPO']  ?? 'jackfperryjr/magiserver'
 const REF            = process.env['MAGILOOM_LICH_UPDATE_REF']   ?? 'main'
 /** Every repo whose `scheduled-merge` PRs this server merges. Always includes REPO. */
-const REPOS          = [...new Set([REPO, ...(process.env['MAGILOOM_SCHEDULED_MERGE_REPOS'] ?? 'jackfperryjr/magiloom')
+const REPOS          = [...new Set([REPO, ...(process.env['MAGILOOM_SCHEDULED_MERGE_REPOS'] ?? 'jackfperryjr/l4nt3rn')
   .split(',').map(s => s.trim()).filter(Boolean)])]
 const CHECK_WORKFLOW = 'lich-update-check.yml'
 const LICH_LABEL     = 'lich-update'
