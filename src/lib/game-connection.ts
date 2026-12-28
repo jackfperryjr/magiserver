@@ -18,6 +18,7 @@ export class GameConnection extends EventEmitter {
     const s = new Socket()
     this.socket = s
     s.setEncoding('latin1')
+    s.setNoDelay(true) // commands are tiny and interactive: never hold one back for Nagle
     s.on('connect', () => {
       // Full game-server login. Talking straight to the game (no Lich), the server
       // needs the complete FE identification line, then two empty commands. The
@@ -54,6 +55,7 @@ export class GameConnection extends EventEmitter {
     if (this.socket || gen !== this.gen) return
     const s = new Socket()
     s.setEncoding('latin1')
+    s.setNoDelay(true) // see connectDirect
     let connected = false
     s.on('connect', () => {
       connected = true
@@ -89,6 +91,7 @@ export class GameConnection extends EventEmitter {
     if (this.socket || gen !== this.gen) return
     const s = new Socket()
     s.setEncoding('latin1')
+    s.setNoDelay(true) // see connectDirect
     let connected = false
     s.on('connect', () => {
       connected = true

@@ -74,6 +74,7 @@ export interface GatewayHandle { snapshot(): GatewaySnapshot }
 interface ConnReq {
   magiloomUser?: string; magiloomKey?: string; magiloomPaid?: boolean; magiloomWatch?: boolean
   magiloomReplay?: boolean
+  magiloomBatch?: boolean
 }
 
 /** Attach the game WebSocket gateway at /ws on an existing HTTP server.
@@ -85,7 +86,15 @@ export function attachGateway(
   server: ServerContext,
   accounts: AccountStore | null = null,
 ): GatewayHandle {
-  const wss = new WebSocketServer({ noServer: true })
+  // permessage-deflate: game XML repeats the same tags constantly, so with the window
+  // shared across messages a stream shrinks ~6.6x (measured on real logs), even though
+  // most chunks are only a few hundred bytes. Level 1 keeps it to ~0.3 ms a message;
+  // browsers negotiate it on their own, and a client or proxy that doesn't simply
+  // gets the stream uncompressed, as before.
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: { zlibDeflateOptions: { level: 1 }, threshold: 0 },
+  })
 
   // One live session per CLIENT connection (userId|conn), retained briefly across
   // reconnects (see GRACE_MS). Keyed by connection — not by data bucket — so two
@@ -160,6 +169,8 @@ export function attachGateway(
     // A client coming BACK to its own session after watching another one has wiped its
     // screen, so it asks for the scrollback. An ordinary reconnect still has it.
     r.magiloomReplay = r.magiloomWatch || url.searchParams.get('replay') === '1'
+    // A client that understands game:dataBatch takes the attach replay in one message.
+    r.magiloomBatch = url.searchParams.get('batch') === '1'
 
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
   })
@@ -169,6 +180,7 @@ export function attachGateway(
     const key      = req.magiloomKey ?? userId
     const paid     = req.magiloomPaid ?? false
     const replay   = req.magiloomReplay ?? false
+    const batch    = req.magiloomBatch ?? false
     const emit = (channel: string, ...args: unknown[]) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ t: 'event', channel, args }))
@@ -222,7 +234,7 @@ export function attachGateway(
     }
     const session = live.session
     session.setConn(key.slice(key.indexOf('|') + 1))   // re-set: adoption can re-key it
-    const removeClient = session.addClient(emit, replay)
+    const removeClient = session.addClient(emit, replay, batch)
 
     ws.on('message', async (raw) => {
       let msg: InvokeMsg
