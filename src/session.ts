@@ -275,8 +275,11 @@ export class Session {
    * to its own session after watching, but not for an ordinary reconnect of the
    * session's own client, which would just duplicate its output. Scrollback carries a
    * second `replayed` arg so the client can show it without firing triggers on it.
+   * With `batch` (the client asked for it) the room and scrollback go as ONE
+   * `game:dataBatch` message, so the client refills its screen in one render
+   * instead of one per chunk; older clients keep getting a game:data per chunk.
    */
-  addClient(emit: Emit, replayOutput = false): () => void {
+  addClient(emit: Emit, replayOutput = false, batch = false): () => void {
     this.clients.add(emit)
     for (const line of this.lichLogBuffer) emit('lich:log', line)
     emit(this.gameConn.getStatus() === 'connected' ? 'game:connected' : 'game:disconnected')
@@ -286,10 +289,13 @@ export class Session {
     // by the frequently-refreshed recentOutput. De-duped in case one chunk held both.
     // Sent before the scrollback so any newer objs/exits in it still layer on top.
     const seen = new Set<string>()
+    const chunks: string[] = []
     for (const chunk of [this.stickyRoomNav, this.stickyRoomName, this.stickyRoomDesc]) {
-      if (chunk && !seen.has(chunk)) { seen.add(chunk); emit('game:data', chunk, true) }
+      if (chunk && !seen.has(chunk)) { seen.add(chunk); chunks.push(chunk) }
     }
-    if (replayOutput) for (const r of this.recentOutput) emit('game:data', r, true)
+    if (replayOutput) chunks.push(...this.recentOutput)
+    if (batch) { if (chunks.length) emit('game:dataBatch', chunks, true) }
+    else for (const c of chunks) emit('game:data', c, true)
     // An unanswered prompt — typically the one a push notification was just tapped
     // for — opens in the attaching client.
     const pending = this.prompts.pendingPrompt()
