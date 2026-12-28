@@ -133,7 +133,7 @@ A merge to this repo redeploys the server and drops every game session, so merge
 happen at an announced time: **02:00 Central**, an hour clear of the 03:00 rewards
 run. `lich-update-cron.ts` polls for open PRs labelled `lich-update` (opened by
 `lich-update-check.yml` after a smoke test) or `scheduled-merge` (feature sets, here
-or in `MAGILOOM_SCHEDULED_MERGE_REPOS`, default `jackfperryjr/magiloom`). Each gets
+or in `MAGILOOM_SCHEDULED_MERGE_REPOS`, default `jackfperryjr/l4nt3rn`). Each gets
 the first 02:00 at least 6 hours away; the web app shows a countdown banner for any
 that touch this repo, and admins can **Hold** it there or on `/admin`.
 

@@ -89,13 +89,13 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
 
 // ── feature sets + pairing ──
 {
-  check('parses a cross-repo pair', JSON.stringify(parsePairs('Notes\n\nMerges with: jackfperryjr/magiserver#43', 'jackfperryjr/magiloom'))
+  check('parses a cross-repo pair', JSON.stringify(parsePairs('Notes\n\nMerges with: jackfperryjr/magiserver#43', 'jackfperryjr/l4nt3rn'))
     === JSON.stringify(['jackfperryjr/magiserver#43']))
   check('bare #N is the same repo; bold label ok', JSON.stringify(parsePairs('**Merges with:** #12, Owner/Other#3', 'a/b'))
     === JSON.stringify(['a/b#12', 'owner/other#3']))
   check('no line, no pairs', parsePairs('Mentions #12 in passing', 'a/b').length === 0)
 
-  const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/magiloom'
+  const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/l4nt3rn'
   const feat = reconcile(null, pr({ number: 50, title: 'Feature set 063.', labels: [{ name: 'scheduled-merge' }] }), t0, slot)!
   check('scheduled-merge PR is a feature, no versions', feat.kind === 'feature' && feat.from === null && feat.repo === SERVER)
 
@@ -129,7 +129,7 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
 
 // ── joining a deployment already scheduled ──
 {
-  const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/magiloom'
+  const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/l4nt3rn'
   const sp = (n: number, o: Record<string, unknown> = {}) => ({ number: n, title: `Feature set ${n}.`, html_url: 'u',
     head: { sha: `s${n}` }, labels: [{ name: 'scheduled-merge' }], body: '', repo: SERVER, ...o })
   const late = t0 + 12 * 3600_000                    // 22:05 CST: tonight's 03:00 is under 6h away
