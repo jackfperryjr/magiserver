@@ -3,7 +3,7 @@
  * The banner makes one promise: the server restarts at the time it shows, never
  * earlier and never unannounced. Every rule that moves that time lives in
  * reconcile(), so this walks it through each case. */
-import { slotFor, parseBumpTitle, reconcile, reconcileAll, parsePairs, groups } from './src/lich-update-cron'
+import { slotFor, parseBumpTitle, reconcile, reconcileAll, parsePairs, groups, blockingChecks } from './src/lich-update-cron'
 import { dayKey } from './src/lib/zoned-clock'
 
 const TZ = 'America/Chicago'
@@ -154,6 +154,19 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
   check('a new commit on a deployment PR keeps tonight (the restart is already announced)', local(recommit[0]!.mergeAt) === '2026-11-21 03:00')
   const after = reconcileAll(tonight, [sp(60), sp(61)], tonight[0]!.mergeAt + 30 * 60_000, slot, soonest)
   check('once tonight has passed, nothing joins it', after.find(p => p.pr === 61)!.mergeAt > tonight[0]!.mergeAt + 20 * 3600_000)
+}
+
+// ── which checks hold a merge ──
+{
+  const mac = 'build (macos-latest, --x64 --arm64, dist-macos, dist/*.dmg, true)'
+  check('a cancelled macOS packaging leg does not hold the merge',
+    blockingChecks([{ name: 'checks', conclusion: 'success' }, { name: mac, conclusion: 'cancelled' }]).length === 0)
+  check('a failed macOS packaging leg does not hold it either',
+    blockingChecks([{ name: mac, conclusion: 'failure' }]).length === 0)
+  check('a cancelled Windows leg still holds it',
+    blockingChecks([{ name: 'build (windows-latest, dist-windows, dist/*.exe)', conclusion: 'cancelled' }]).length === 1)
+  check('a red required check still holds it',
+    blockingChecks([{ name: 'checks', conclusion: 'failure' }, { name: 'queue', conclusion: 'skipped' }]).join() === 'checks')
 }
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }

@@ -435,6 +435,22 @@ async function readPull(repo: string, pr: number): Promise<GhPullFull> {
   }
 }
 
+/** Checks that are best effort by design and never hold a merge. Lantern's macOS
+ *  packaging leg is optional in its workflow (hosted mac runners are often
+ *  unavailable, and the job is cancelled without running), but GitHub still reports
+ *  the cancelled run, and counting it put a paired merge off a night. A queued one
+ *  isn't waited for either. */
+const OPTIONAL_CHECK = /^build \(macos/i
+
+/** Names of the finished checks that keep a PR from merging: anything not green,
+ *  except the optional ones above. */
+export function blockingChecks(runs: { name: string; conclusion: string | null }[]): string[] {
+  return runs
+    .filter(r => !OPTIONAL_CHECK.test(r.name))
+    .filter(r => !['success', 'neutral', 'skipped'].includes(r.conclusion ?? ''))
+    .map(r => r.name)
+}
+
 /** Why `p` must not merge right now, or null when it may. Same guards as
  *  merge-window.yml: open, not draft, still labelled, not held, the announced head,
  *  mergeable, and every check finished green. */
@@ -449,10 +465,10 @@ async function refusal(p: Pending): Promise<string | null> {
   if (pull.mergeable !== true) return `not mergeable (${pull.mergeable_state})`
   const runs = await githubRequest(authFor(p.repo), 'GET', `/repos/${p.repo}/commits/${p.sha}/check-runs?per_page=100`) as
     { check_runs: { name: string; status: string; conclusion: string | null }[] }
-  const running = runs.check_runs.filter(r => r.status !== 'completed')
+  const running = runs.check_runs.filter(r => r.status !== 'completed' && !OPTIONAL_CHECK.test(r.name))
   if (running.length) return `${running.length} check(s) still running`
-  const bad = runs.check_runs.filter(r => !['success', 'neutral', 'skipped'].includes(r.conclusion ?? ''))
-  if (bad.length) return `check not green: ${bad.map(r => r.name).join(', ')}`
+  const bad = blockingChecks(runs.check_runs)
+  if (bad.length) return `check not green: ${bad.join(', ')}`
   const status = await githubRequest(authFor(p.repo), 'GET', `/repos/${p.repo}/commits/${p.sha}/status`) as
     { state: string; total_count: number }
   if (status.total_count > 0 && status.state !== 'success') return `commit status ${status.state}`
