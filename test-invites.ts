@@ -87,6 +87,26 @@ try {
   check('same commit = restart', classifyBoot('abc', 'abc') === 'restart')
 
   check('the allowance comes back after an hour', allowRequest('203.0.113.9', t0 + 60 * 60_000 + 10))
+
+  // ── Keep-alive per account (/admin) ─────────────────────────────────────────
+  {
+    const ka = new AccountStore(join(dir, 'ka'), ['pro@example.com'], ['admin@example.com'])
+    const a = ka.register('admin@example.com', 'password123')
+    const p = ka.register('pro@example.com', 'password123')
+    if (!a.ok || !p.ok) throw new Error('register failed')
+    check('keep-alive starts off', a.account.keepAlive === false)
+    check('a pro allowlisted email has it through its plan', p.account.keepAlive === true)
+    check('turning it on', ka.setKeepAlive(a.account.id, true) && ka.getAccount(a.account.id)?.keepAlive === true)
+    check('the token carries it too', ka.accountForToken(a.token)?.keepAlive === true)
+    const rows = ka.accountList()
+    check('list sorted by email, plan flagged', rows.map(r => r.email).join() === 'admin@example.com,pro@example.com'
+      && rows[1]!.viaPlan && !rows[0]!.viaPlan)
+    check('the plan can not be switched off', ka.setKeepAlive(p.account.id, false) && ka.getAccount(p.account.id)?.keepAlive === true)
+    check('unknown account refused', !ka.setKeepAlive('nope', true))
+    const again = new AccountStore(join(dir, 'ka'), ['pro@example.com'], ['admin@example.com'])
+    check('keep-alive survives a restart', again.getAccount(a.account.id)?.keepAlive === true)
+    check('turning it off', again.setKeepAlive(a.account.id, false) && again.getAccount(a.account.id)?.keepAlive === false)
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

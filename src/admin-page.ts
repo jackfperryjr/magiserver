@@ -70,6 +70,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   .dot.off{background:var(--dim)}
   .badge{display:inline-block;padding:2px 8px;border-radius:100px;font-size:11px;font-weight:600}
   .badge.paid{background:rgba(255,171,94,.14);color:var(--amber)}
+  .act-btn.on{border-color:var(--green);color:var(--green)}
   .badge.detached{background:var(--accent-dim);color:var(--muted)}
   .empty{padding:34px 18px;text-align:center;color:var(--dim);font-style:italic}
 
@@ -248,6 +249,17 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     <table>
       <thead><tr><th>Invited</th><th>Status</th><th></th></tr></thead>
       <tbody id="inv-rows"></tbody>
+    </table>
+  </div>
+
+  <div class="card" id="acct-card" style="margin-bottom:24px">
+    <div class="card-h">Accounts · keep-alive <span id="acct-count">–</span>
+      <span id="acct-msg" class="prune-msg" style="margin-left:auto"></span>
+    </div>
+    <p style="margin:0 0 10px;color:var(--muted);font-size:12px">Keep-alive holds an account's characters online with no device attached, so scripts keep running after the app closes. Each held character costs server memory. Without it, a session ends a few minutes after the last device leaves.</p>
+    <table>
+      <thead><tr><th>Account</th><th>Keep-alive</th><th></th></tr></thead>
+      <tbody id="acct-rows"></tbody>
     </table>
   </div>
 
@@ -489,6 +501,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
     renderLichUpdate(d.lichUpdate);
     renderSecurity(d.security);
     renderInvites(d.invites);
+    renderAccounts(d.accounts);
     var st = document.getElementById('status');
     st.className='status'; st.innerHTML='live · <b>updated ' + new Date().toLocaleTimeString() + '</b>';
 
@@ -499,7 +512,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
       var name = s.charName ? '<span class="char">'+esc(s.charName)+'</span>' : '<span class="char anon">(logging in…)</span>';
       var dot = '<span class="dot '+(s.gameConnected?'on':'off')+'"></span>'+(s.gameConnected?'connected':'idle');
       var flags = '';
-      if(s.paid) flags += '<span class="badge paid">watch</span> ';
+      if(s.keepAlive) flags += '<span class="badge paid">keep-alive</span> ';
       if(s.detached) flags += '<span class="badge detached">detached</span>';
       return '<tr><td>'+name+'</td><td>'+dot+'</td><td>'+s.clients+'</td><td>'+fmtDur(now-s.connectedAt)+'</td><td>'+(flags||'—')+'</td></tr>';
     }).join('');
@@ -572,6 +585,35 @@ export const ADMIN_HTML = `<!DOCTYPE html>
         .then(function(d){ msg.textContent = d.ok ? (on ? 'held' : 'rescheduled') : (d.error || 'failed'); })
         .catch(function(){ msg.textContent = 'failed'; })
         .then(function(){ poll(); });
+    };
+  })();
+
+  function renderAccounts(list){
+    if(!list) return;
+    var on = list.filter(function(a){ return a.keepAlive; }).length;
+    document.getElementById('acct-count').textContent = '· ' + on + ' of ' + list.length + ' on';
+    var rows = document.getElementById('acct-rows');
+    if(!list.length){ rows.innerHTML='<tr><td colspan="3" class="empty">No accounts yet.</td></tr>'; return; }
+    rows.innerHTML = list.map(function(a){
+      var state = a.keepAlive ? '<span class="dot on"></span>on' + (a.viaPlan ? ' (plan)' : '') : '<span class="dot off"></span>off';
+      var btn = a.viaPlan ? '' : '<button class="act-btn'+(a.keepAlive?' on':'')+'" data-acct="'+esc(a.id)+'" data-on="'+(a.keepAlive?'0':'1')+'">'
+        + (a.keepAlive ? 'Turn off' : 'Turn on') + '</button>';
+      return '<tr class="inv-row"><td><span class="char">'+esc(a.email)+'</span></td><td>'+state+'</td><td>'+btn+'</td></tr>';
+    }).join('');
+  }
+
+  (function wireAccounts(){
+    var msg = document.getElementById('acct-msg');
+    document.getElementById('acct-rows').onclick = function(e){
+      var t = e.target; if(!t || !t.getAttribute) return;
+      var id = t.getAttribute('data-acct'); if(!id) return;
+      var on = t.getAttribute('data-on') === '1';
+      t.disabled = true; msg.textContent = '';
+      fetch('/admin/keepalive', { method:'POST', body: JSON.stringify({ id: id, on: on }),
+        headers:{ 'Authorization':'Bearer '+localStorage.getItem(TOKEN_LS), 'Content-Type':'application/json' } })
+        .then(function(r){ return r.json(); })
+        .then(function(d){ if(d.ok) renderAccounts(d.accounts); else { msg.textContent = d.error || 'failed'; t.disabled = false; } })
+        .catch(function(){ msg.textContent = 'failed'; t.disabled = false; });
     };
   })();
 

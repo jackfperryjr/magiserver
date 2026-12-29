@@ -31,12 +31,22 @@ export interface Account {
   // lib/tiers.ts. Absent on accounts whose plan has never changed.
   prevTier?:      AccountTier
   tierChangedAt?: number
+  // Set from /admin: hold this account's game sessions while no device is
+  // attached (so scripted characters keep running with the app closed). This is
+  // what costs server memory, so it is granted per account rather than to everyone.
+  keepAlive?:     boolean
 }
+
+/** One row of /admin's account list. `viaPlan`: keep-alive comes with the account's
+ *  plan (paid, or an allowlisted pro email), so the toggle can't turn it off. */
+export interface AccountRow { id: string; email: string; keepAlive: boolean; viaPlan: boolean; createdAt: number }
 
 /** Account shape safe to return over the wire (no hash). `admin` is derived from the
  *  MAGILOOM_ADMIN_EMAILS allowlist and gates the /admin metrics dashboard. */
 export interface PublicAccount {
   id: string; email: string; tier: AccountTier; admin: boolean
+  /** Hold sessions with no device attached: the paid plan, or granted from /admin. */
+  keepAlive: boolean
   prevTier?: AccountTier; tierChangedAt?: number
 }
 
@@ -142,6 +152,7 @@ export class AccountStore {
     const historic = tier === a.tier
     return {
       id: a.id, email: a.email, tier, admin: this.adminEmails.has(a.email),
+      keepAlive: tier === 'paid' || !!a.keepAlive,
       ...(historic && a.prevTier ? { prevTier: a.prevTier, tierChangedAt: a.tierChangedAt } : {}),
     }
   }
@@ -291,6 +302,27 @@ export class AccountStore {
    *  grace window (lib/tiers.ts) instead of taking effect the instant billing lapses.
    *  A no-op change leaves the history alone, so re-asserting the same tier can't
    *  quietly restart someone's grace clock. */
+  /** Grant or withdraw keep-alive (from /admin). False for an unknown account. */
+  setKeepAlive(id: string, on: boolean): boolean {
+    const a = this.data.accounts[id]
+    if (!a) return false
+    if (!!a.keepAlive === on) return true
+    if (on) a.keepAlive = true
+    else delete a.keepAlive
+    this.save()
+    return true
+  }
+
+  /** Every account, for /admin's keep-alive list, sorted by email. */
+  accountList(): AccountRow[] {
+    return Object.values(this.data.accounts)
+      .map(a => {
+        const viaPlan = this.effectiveTier(a) === 'paid'
+        return { id: a.id, email: a.email, keepAlive: viaPlan || !!a.keepAlive, viaPlan, createdAt: a.createdAt }
+      })
+      .sort((x, y) => x.email.localeCompare(y.email))
+  }
+
   setTier(id: string, tier: AccountTier): boolean {
     const a = this.data.accounts[id]
     if (!a) return false

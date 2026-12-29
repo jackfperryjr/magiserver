@@ -28,6 +28,7 @@ import { listFiles, readFile, writeFile, deleteFile } from './lich-files'
 import type { ProfileSyncStatus } from './lib/profile-sync-store'
 import { notify, isPushReady, subscriptionCount } from './push'
 import { ActionPromptWatch, type ShownPrompt } from './action-prompt-watch'
+import { CharStatusTracker } from './lib/char-status'
 import { notify as notifyDiscord, discordConfigured } from './discord-notify'
 import { checkLichUpdate } from './lib/lich-version'
 
@@ -68,6 +69,10 @@ export class Session {
   private readonly cmdEngine: CmdScriptEngine
   private readonly triggers: TriggerEngine
   private readonly prompts: ActionPromptWatch
+  // Mission control: this character's live status, posted to the account's board.
+  private readonly mission = new CharStatusTracker()
+  private missionTimer: ReturnType<typeof setTimeout> | null = null
+  private missionTick: ReturnType<typeof setInterval> | null = null
   private readonly lichLogBuffer: string[] = []
   // Per-session (not per-user): logging is a per-character setting and one user can
   // play several characters concurrently. Writes into this user's shared logs/ dir.
@@ -149,7 +154,43 @@ export class Session {
   // carries it so tapping the push on another device can watch this session and
   // answer there (the client's App.tsx).
   private conn = ''
-  setConn(conn: string): void { this.conn = conn }
+  setConn(conn: string): void {
+    if (conn === this.conn) return
+    // Adoption re-keys a running session: move its mission-control card with it.
+    const posted = this.conn !== '' && this.user.mission.has(this.conn)
+    if (posted) this.user.mission.remove(this.conn)
+    this.conn = conn
+    if (posted) this.missionPublish(true)
+  }
+
+  // ── Mission control ─────────────────────────────────────────────────────────────
+  // The tracker reads every chunk; the board hears about it at most once a second.
+
+  private missionConnected(): void {
+    this.mission.connected()
+    if (this.charName) this.mission.setName(this.charName)
+    if (!this.missionTick) {
+      this.missionTick = setInterval(() => {
+        if (this.mission.tick()) this.missionPublish()
+        else if (this.user.mission.has(this.conn)) this.missionPublish()   // roundtime ends, mode ages
+      }, 30_000)
+    }
+    this.missionPublish()
+  }
+
+  private missionPublish(now = false): void {
+    if (!this.conn || !this.charName || !this.isGameConnected()) return
+    const post = () => { this.missionTimer = null; if (this.charName && this.isGameConnected()) this.user.mission.update(this.conn, this.mission.snapshot()) }
+    if (now) { if (this.missionTimer) clearTimeout(this.missionTimer); post(); return }
+    if (!this.missionTimer) this.missionTimer = setTimeout(post, 1000)
+  }
+
+  private missionEnded(): void {
+    if (this.missionTimer) { clearTimeout(this.missionTimer); this.missionTimer = null }
+    if (this.missionTick) { clearInterval(this.missionTick); this.missionTick = null }
+    this.mission.disconnected()
+    if (this.conn) this.user.mission.remove(this.conn)
+  }
 
   /** Reach the player away from the app about a game prompt: Web Push to their
    *  devices, and Discord when they've switched it on (operators only: the webhook
@@ -216,7 +257,7 @@ export class Session {
     this.charGen.on('closed',    ()          => this.emit('chargen:closed'))
 
     this.gameConn.on('log',          (l: string) => this.lichLog('[game] ' + l))
-    this.gameConn.on('connected',    () => { this.prompts.connected(); this.lichLog('[game] Connected'); this.emit('game:connected'); this.syncPresence() })
+    this.gameConn.on('connected',    () => { this.prompts.connected(); this.missionConnected(); this.lichLog('[game] Connected'); this.emit('game:connected'); this.syncPresence() })
     // Any drop — link death, a /quit in game, Lich exiting under us — ends the whole
     // session, not just the socket, so Lich and its pooled port are released for the
     // next connect. endSession() emits 'game:disconnected' and syncs presence, and is
@@ -238,12 +279,15 @@ export class Session {
       this.cmdEngine.feed(r)
       this.triggers.feed(r)   // server-side alert eval → push
       this.prompts.feed(r)    // action prompts → attached clients, push, Discord
+      this.mission.feed(r); this.missionPublish()   // mission control card
       log.write(r)   // text log + structured sidecar; no-ops when logging is off
       if (!this.lichReadyDetected) {
         const charMatch = /<app[^>]+char=["']([^"']+)["']/.exec(r)
         if (charMatch) {
           this.lichReadyDetected = true
           this.charName = charMatch[1]
+          this.mission.setName(charMatch[1])
+          this.missionPublish()
           this.applyLogging(charMatch[1])   // per-character log file + flag
           this.cmdEngine.setContext({ charname: charMatch[1] })
           this.lichLog('[lich] Character data received -- Lich ready')
@@ -542,6 +586,7 @@ export class Session {
       case 'game:disconnect': return this.endSession()
       case 'game:send': {
         this.prompts.command(a[0] as string)
+        this.mission.command()
         this.gameConn.send(a[0] as string)
         this.emit('game:sent', a[0] as string)
         return
@@ -913,6 +958,7 @@ export class Session {
       this.gameConn.disconnect()
       this.stopLich()
       this.lichReadyDetected = false
+      this.missionEnded()
       this.charName = ''
       this.syncPresence()   // game socket down → deregister from the messaging hub
       if (wasLive) this.emit('game:disconnected')
