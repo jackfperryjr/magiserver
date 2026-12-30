@@ -78,6 +78,12 @@ const REF            = process.env['MAGILOOM_LICH_UPDATE_REF']   ?? 'main'
 /** Every repo whose `scheduled-merge` PRs this server merges. Always includes REPO. */
 const REPOS          = [...new Set([REPO, ...(process.env['MAGILOOM_SCHEDULED_MERGE_REPOS'] ?? 'jackfperryjr/l4nt3rn')
   .split(',').map(s => s.trim()).filter(Boolean)])]
+/** Old repo name → current one, for `Merges with:` lines written before a rename.
+ *  GitHub redirects an old name, so `magiloom#306` still reads as an open PR; keyed
+ *  as-is it is a third, unlabelled "member" of the pair and blocks the whole group
+ *  (it held magiserver#58 + l4nt3rn#306 for a night). Every key goes through it, so
+ *  grouping, slots and the merge all see one PR. `old=new,old=new`. */
+const REPO_ALIASES   = parseAliases(process.env['MAGILOOM_REPO_ALIASES'] ?? 'jackfperryjr/magiloom=jackfperryjr/l4nt3rn')
 const CHECK_WORKFLOW = 'lich-update-check.yml'
 const LICH_LABEL     = 'lich-update'
 const MERGE_LABEL    = 'scheduled-merge'
@@ -156,7 +162,22 @@ function log(msg: string): void {
   console.log(`[merge-schedule] ${msg}`)
 }
 
-const keyOf = (repo: string, pr: number): string => `${repo.toLowerCase()}#${pr}`
+/** `old=new,old=new` → lower-cased map. Exported for the test. */
+export function parseAliases(spec: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const part of spec.split(',')) {
+    const [from, to] = part.split('=').map(s => s.trim().toLowerCase())
+    if (from && to && from !== to) out.set(from, to)
+  }
+  return out
+}
+/** A repo's current name: aliases resolved (chains too), case folded. */
+export function canonicalRepo(repo: string, aliases: Map<string, string> = REPO_ALIASES): string {
+  let r = repo.toLowerCase()
+  for (let i = 0; i < 8 && aliases.has(r); i++) r = aliases.get(r)!
+  return r
+}
+const keyOf = (repo: string, pr: number): string => `${canonicalRepo(repo)}#${pr}`
 const pKey = (p: Pending): string => keyOf(p.repo, p.pr)
 const authFor = (repo: string): GitHubAuth => auths.get(repo.toLowerCase()) ?? auths.get(REPO.toLowerCase())!
 
@@ -480,8 +501,15 @@ async function refusal(p: Pending): Promise<string | null> {
 async function externalRefusal(k: string): Promise<string | null> {
   const { repo, pr } = splitKey(k)
   try {
-    const p = await githubRequest(authFor(repo), 'GET', `/repos/${repo}/pulls/${pr}`) as { state: string }
-    return p.state === 'open' ? `paired ${repo}#${pr} is open without the ${MERGE_LABEL} label` : null
+    const p = await githubRequest(authFor(repo), 'GET', `/repos/${repo}/pulls/${pr}`) as
+      { state: string; base?: { repo?: { full_name?: string } } }
+    if (p.state !== 'open') return null
+    // GitHub followed a rename we have no alias for: say so, rather than blaming a label.
+    const actual = p.base?.repo?.full_name
+    if (actual && actual.toLowerCase() !== repo.toLowerCase()) {
+      return `paired ${repo}#${pr} is ${actual}#${pr} (repo renamed): fix the Merges with line or add ${repo}=${actual} to MAGILOOM_REPO_ALIASES`
+    }
+    return `paired ${repo}#${pr} is open without the ${MERGE_LABEL} label`
   } catch (err) {
     return `paired ${repo}#${pr} could not be read (${err instanceof Error ? err.message : String(err)})`
   }
