@@ -1,5 +1,5 @@
 {
-  "name": "magiloom-server",
+  "name": "l4nt3rn-server",
   "version": "0.0.0",
   "description": "Headless L4NT3RN backend — hosts the DragonRealms game connection, Lich, and script engine over WebSocket for the PWA / remote clients.",
   "main": "dist/index.js",

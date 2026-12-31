@@ -28,7 +28,7 @@ export interface VolumeUsage {
 export interface UsageBreakdown {
   /** Lich's own session logs (DR-<Char>/YYYY/MM/*.xml|.log). */
   lichLogs: number
-  /** Magiloom's game-output logs + their .jsonl sidecars. */
+  /** L4NT3RN's game-output logs + their .jsonl sidecars. */
   magiloomLogs: number
   /** Lich's prime-map downloads under <home>/data/<GAME>/. */
   lichMaps: number

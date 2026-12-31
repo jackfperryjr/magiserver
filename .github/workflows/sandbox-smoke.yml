@@ -18,6 +18,8 @@ on:
       - Dockerfile
       - package.json
       - package-lock.json
+      - railway.json
+      - src/index.ts
       - src/lib/lich-sandbox.ts
       - src/lib/lich-manager.ts
       - src/lich-home.ts
@@ -40,3 +42,17 @@ jobs:
       # script can prove it never reaches Lich's environment.
       - name: Smoke test
         run: docker run --rm -e MAGILOOM_ADMIN_TOKEN=smoke-secret magiserver:smoke node scripts/sandbox-smoke.js
+
+      # Railway stops a replaced deploy with SIGTERM. If the server doesn't get it (npm as
+      # PID 1 swallows it) or exits non-zero, that deploy is reported as crashed and
+      # debounced map writes are lost. Starts the image's own CMD and stops it that way.
+      - name: Stops cleanly on SIGTERM
+        run: |
+          test "$(jq -c '.deploy.startCommand | split(" ")' railway.json)" = "$(docker inspect -f '{{json .Config.Cmd}}' magiserver:smoke)"
+          docker run -d --name stop -p 8787:8787 magiserver:smoke
+          for i in $(seq 1 30); do curl -fs localhost:8787/health && break; sleep 1; done
+          curl -fs localhost:8787/health
+          docker stop -t 10 stop
+          docker logs stop
+          docker logs stop 2>&1 | grep -q 'SIGTERM received'
+          test "$(docker inspect -f '{{.State.ExitCode}}' stop)" = 0

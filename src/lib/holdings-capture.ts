@@ -4,7 +4,7 @@ import type { HoldingItem } from './holdings-store'
 // The daily rewards run (rewards-cron.ts) logs every character in by itself, with
 // no client attached, so the reports it asks for have to be read here, from the
 // raw StormFront XML. The web/desktop client reads the same reports with its own
-// HoldingsReader (magiloom src/renderer/src/lib/holdings.ts), from lines its parser
+// HoldingsReader (l4nt3rn src/renderer/src/lib/holdings.ts), from lines its parser
 // has already built. The two must agree on what an item is and how deep it sits, or
 // the account inventory would change shape depending on who captured it:
 //

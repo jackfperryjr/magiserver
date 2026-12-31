@@ -144,7 +144,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
 <body>
 
 <div id="gate" class="gate" style="display:none">
-  <h1>MAGILOOM</h1>
+  <h1>L4NT3RN</h1>
   <p>Server metrics — sign in with your L4NT3RN admin account.</p>
   <input id="email" type="email" placeholder="Email" autocomplete="username" />
   <input id="pass" type="password" placeholder="Password" autocomplete="current-password" />
@@ -157,7 +157,7 @@ export const ADMIN_HTML = `<!DOCTYPE html>
   <div class="head">
     <div>
       <h1>Server Metrics</h1>
-      <div class="sub">magiloom · live sessions</div>
+      <div class="sub">l4nt3rn · live sessions</div>
     </div>
     <div style="text-align:right">
       <div id="status" class="status">connecting…</div>

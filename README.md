@@ -1,4 +1,4 @@
-# Magiloom Server
+# L4NT3RN Server
 
 The headless backend for L4NT3RN — the desktop app's `src/main` process, minus
 Electron, exposed over WebSocket. It lets a **PWA** (or the desktop app in a future

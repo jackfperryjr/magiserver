@@ -73,7 +73,7 @@ async function ghJson(path: string, bearer: string, method: 'GET' | 'POST'): Pro
       accept: 'application/vnd.github+json',
       authorization: `Bearer ${bearer}`,
       'x-github-api-version': '2022-11-28',
-      'user-agent': 'magiloom-server',
+      'user-agent': 'l4nt3rn-server',
     },
   })
   const body = await res.text()
@@ -158,7 +158,7 @@ export async function enableWorkflow(auth: GitHubAuth, repo: string, workflow: s
       accept: 'application/vnd.github+json',
       authorization: `Bearer ${await auth.token()}`,
       'x-github-api-version': '2022-11-28',
-      'user-agent': 'magiloom-server',
+      'user-agent': 'l4nt3rn-server',
     },
   })
   if (res.status === 204) return
@@ -191,7 +191,7 @@ export async function dispatchWorkflow(
       authorization: `Bearer ${await auth.token()}`,
       'x-github-api-version': '2022-11-28',
       'content-type': 'application/json',
-      'user-agent': 'magiloom-server',
+      'user-agent': 'l4nt3rn-server',
     },
     body: JSON.stringify(inputs ? { ref, inputs } : { ref }),
   })
@@ -211,7 +211,7 @@ export async function githubRequest(
       accept: 'application/vnd.github+json',
       authorization: `Bearer ${await auth.token()}`,
       'x-github-api-version': '2022-11-28',
-      'user-agent': 'magiloom-server',
+      'user-agent': 'l4nt3rn-server',
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),

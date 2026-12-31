@@ -57,7 +57,7 @@ export interface CharScopedSettings {
 
 // Sharing is on by default — but a character that already customised its own
 // highlights before the option existed keeps them until it opts in, so nobody's
-// setup silently swaps to the shared list on upgrade. Mirrors magiloom's
+// setup silently swaps to the shared list on upgrade. Mirrors l4nt3rn's
 // src/main/settings-store.ts — keep the two identical.
 export function isSharingHighlights(c: CharScopedSettings): boolean {
   return c.shareHighlights ?? c.highlights === undefined

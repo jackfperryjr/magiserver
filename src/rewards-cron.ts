@@ -10,7 +10,7 @@ import type { UserRegistry } from './user-context'
 import type { AccountStore } from './accounts'
 
 // ── Daily rewards ───────────────────────────────────────────────────────────────
-// Each Magiloom user can turn this on in Lantern (Settings → Daily rewards). At the
+// Each L4NT3RN user can turn this on in Lantern (Settings → Daily rewards). At the
 // time they pick, for each DragonRealms account they ticked:
 //   1. claim the store's subscription reward (lib/store-rewards.ts);
 //   2. log every character in to collect its daily login reward (lib/reward-login.ts);
