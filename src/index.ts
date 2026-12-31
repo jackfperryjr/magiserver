@@ -250,7 +250,7 @@ const httpServer = createServer((req, res) => {
   if (url.pathname === '/admin' || url.pathname === '/admin/login' ||
       url.pathname === '/admin/stats' || url.pathname === '/admin/prune' ||
       url.pathname === '/admin/rewards' || url.pathname === '/admin/lich-check' ||
-      url.pathname === '/admin/invites') {
+      url.pathname === '/admin/invites' || url.pathname === '/admin/keepalive') {
     if (!ADMIN_ENABLED) { res.writeHead(404, cors); res.end(); return }
     const json = (code: number, body: unknown) => {
       res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(body))
@@ -335,6 +335,21 @@ const httpServer = createServer((req, res) => {
       return
     }
 
+    // Keep-alive per account: { id, on }. Held sessions cost memory, so this is the
+    // operator's lever on the server bill. Applies to the account's live sessions at
+    // once; answers with the updated list.
+    if (url.pathname === '/admin/keepalive' && req.method === 'POST') {
+      if (!authorized()) { deny(); return }
+      readJson(req).then((b) => {
+        const { id, on } = b as { id?: string; on?: boolean }
+        if (!id || typeof on !== 'boolean' || !accounts.setKeepAlive(id, on)) { json(400, { ok: false, error: 'Unknown account.' }); return }
+        const acct = accounts.getAccount(id)
+        if (acct) gateway?.setKeepAlive(`acct-${id}`, acct.keepAlive)
+        json(200, { ok: true, accounts: accounts.accountList() })
+      }).catch(() => json(400, { ok: false, error: 'Bad request.' }))
+      return
+    }
+
     // Run the Lich release check now instead of at 10:00.
     if (url.pathname === '/admin/lich-check' && req.method === 'POST') {
       if (!authorized()) { deny(); return }
@@ -361,6 +376,8 @@ const httpServer = createServer((req, res) => {
         lichUpdate:     lichUpdateStatus(),
         // Who may sign up, and which invites have been used.
         invites:        { inviteOnly: !OPEN_SIGNUPS, ...accounts.inviteSummary() },
+        // Every account and whether its sessions are held with no device attached.
+        accounts:       accounts.accountList(),
         // Lich sandbox state + recent security events (security-watch.ts).
         security:       securityStatus({ sandboxedAccounts: lichUidCount(DATA_DIR), sandboxedLich: liveLichProcessCount() }),
         ...snap,

@@ -138,7 +138,9 @@ the first 02:00 at least 6 hours away; the web app shows a countdown banner for 
 that touch this repo, and admins can **Hold** it there or on `/admin`.
 
 **Paired PRs** merge in the same slot or not at all. A PR whose body has a line
-`Merges with: owner/repo#N` (or `#N` for the same repo) is grouped with that PR. The
+`Merges with: owner/repo#N` (or `#N` for the same repo) is grouped with that PR (a
+renamed repo's old name counts as its new one: `MAGILOOM_REPO_ALIASES`, `old=new,…`,
+default `jackfperryjr/magiloom=jackfperryjr/l4nt3rn`). The
 group takes the latest member's slot, and nothing in it merges if any member is held,
 red, unmergeable, or open without the label. A referenced PR that is already merged
 or closed doesn't block.

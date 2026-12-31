@@ -3,7 +3,7 @@
  * The banner makes one promise: the server restarts at the time it shows, never
  * earlier and never unannounced. Every rule that moves that time lives in
  * reconcile(), so this walks it through each case. */
-import { slotFor, parseBumpTitle, reconcile, reconcileAll, parsePairs, groups } from './src/lich-update-cron'
+import { slotFor, parseBumpTitle, reconcile, reconcileAll, parsePairs, groups, blockingChecks, parseAliases, canonicalRepo } from './src/lich-update-cron'
 import { dayKey } from './src/lib/zoned-clock'
 
 const TZ = 'America/Chicago'
@@ -95,6 +95,17 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
     === JSON.stringify(['a/b#12', 'owner/other#3']))
   check('no line, no pairs', parsePairs('Mentions #12 in passing', 'a/b').length === 0)
 
+  // Renamed repos: an old name in a Merges with line is the same PR, not a third member.
+  check('old Lantern name resolves to the current one',
+    JSON.stringify(parsePairs('Merges with: jackfperryjr/magiloom#306', 'jackfperryjr/magiserver'))
+      === JSON.stringify(['jackfperryjr/l4nt3rn#306']))
+  check('case folds through the alias', canonicalRepo('JackFPerryJr/Magiloom') === 'jackfperryjr/l4nt3rn')
+  check('unaliased repo is untouched', canonicalRepo('Owner/Other') === 'owner/other')
+  const chain = parseAliases(' a/old = a/mid , a/mid=a/new, bad, x/y=x/y')
+  check('aliases parse, skip junk and self-maps', chain.size === 2)
+  check('alias chains resolve', canonicalRepo('a/old', chain) === 'a/new')
+  check('alias loop cannot hang', typeof canonicalRepo('l/a', parseAliases('l/a=l/b,l/b=l/a')) === 'string')
+
   const SERVER = 'jackfperryjr/magiserver', LANTERN = 'jackfperryjr/l4nt3rn'
   const feat = reconcile(null, pr({ number: 50, title: 'Feature set 063.', labels: [{ name: 'scheduled-merge' }] }), t0, slot)!
   check('scheduled-merge PR is a feature, no versions', feat.kind === 'feature' && feat.from === null && feat.repo === SERVER)
@@ -117,6 +128,16 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
   check('…but paired with a new server deployment, both take its noticed (later) slot',
     b2.every(p => local(p.mergeAt) === '2026-11-22 03:00'))
   check('pair is one group', groups(a2).length === 1 && groups(a2)[0]!.length === 2)
+  // Set 072's miss: the server PR still named Lantern by its old repo name. That must
+  // be the same two-member group, with no external third member to block it.
+  const oldName = { ...server, body: 'Merges with: jackfperryjr/magiloom#300' }
+  const g4 = groups(reconcileAll([], [oldName, lantern], t0, slot, soonest))
+  check('old repo name in Merges with still makes one two-member group',
+    g4.length === 1 && g4[0]!.length === 2 && g4[0]!.includes(`${LANTERN}#300`))
+  // Only the server side names the pair (old name): still one group, so Lantern can't
+  // merge alone on a different night.
+  const g5 = groups(reconcileAll([], [oldName, { ...lantern, body: '' }], t0, slot, soonest))
+  check('one-sided old-name pair still groups both', g5.length === 1 && g5[0]!.length === 2)
   const unrelated = { ...lantern, number: 301, body: '' }
   // The server PR still names #300, which isn't scheduled: that ref stays in its group
   // as an external member (the merge step requires it to be merged or closed).
@@ -154,6 +175,19 @@ const t0 = Date.parse('2026-11-20T16:05:00Z')
   check('a new commit on a deployment PR keeps tonight (the restart is already announced)', local(recommit[0]!.mergeAt) === '2026-11-21 03:00')
   const after = reconcileAll(tonight, [sp(60), sp(61)], tonight[0]!.mergeAt + 30 * 60_000, slot, soonest)
   check('once tonight has passed, nothing joins it', after.find(p => p.pr === 61)!.mergeAt > tonight[0]!.mergeAt + 20 * 3600_000)
+}
+
+// ── which checks hold a merge ──
+{
+  const mac = 'build (macos-latest, --x64 --arm64, dist-macos, dist/*.dmg, true)'
+  check('a cancelled macOS packaging leg does not hold the merge',
+    blockingChecks([{ name: 'checks', conclusion: 'success' }, { name: mac, conclusion: 'cancelled' }]).length === 0)
+  check('a failed macOS packaging leg does not hold it either',
+    blockingChecks([{ name: mac, conclusion: 'failure' }]).length === 0)
+  check('a cancelled Windows leg still holds it',
+    blockingChecks([{ name: 'build (windows-latest, dist-windows, dist/*.exe)', conclusion: 'cancelled' }]).length === 1)
+  check('a red required check still holds it',
+    blockingChecks([{ name: 'checks', conclusion: 'failure' }, { name: 'queue', conclusion: 'skipped' }]).join() === 'checks')
 }
 
 if (failures) { console.log(`\n${failures} FAILED`); process.exit(1) }

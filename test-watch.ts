@@ -1,5 +1,6 @@
 /* Ad-hoc e2e for switching between running sessions — run: npx tsx test-watch.ts
- * Real gateway + WebSockets over a temp DATA_DIR with a paid account and two sessions
+ * Real gateway + WebSockets over a temp DATA_DIR with a plain (unpaid) account, since
+ * watch mode is open to every signed-in account, and two sessions
  * ("phone" and "desk"). Covers: the session list, watching, coming back with the
  * scrollback (?replay=1), an ordinary reconnect NOT repeating it, the replayed flag,
  * a watch on a dead session falling back to the client's own, the batched replay
@@ -29,8 +30,8 @@ async function main(): Promise<void> {
   const accounts = new AccountStore(dir)
   const reg = accounts.register('jack@example.com', 'password123')
   if (!reg.ok) throw new Error('register failed')
-  const paid = { ...reg.account, tier: 'paid' as const }
-  accounts.accountForToken = () => paid as never
+  const acct = { ...reg.account }
+  accounts.accountForToken = () => acct as never
 
   // Sessions are private to the gateway; catch each as it is first attached to.
   const made: Session[] = []

@@ -10,6 +10,10 @@
 //
 // With `otherStreams`, text from other streams comes out too, as lines marked with
 // the stream's id, for a caller that still wants to see it.
+//
+// With `mono`, mono blocks come out as main text. Lich's `respond` (and so every
+// script's `echo`) wraps its output in a mono block for frontends that support it,
+// so a caller watching what scripts say needs these lines.
 
 export type GameLine =
   | { text: string; separator?: false; stream?: string }
@@ -40,9 +44,11 @@ export class GameLineReader {
   private mono = false              // inside <output class="mono"/> … <output class=""/>
   private streamLine = ''           // other-stream text so far (with otherStreams)
   private readonly otherStreams: boolean
+  private readonly keepMono: boolean
 
-  constructor(opts: { otherStreams?: boolean } = {}) {
+  constructor(opts: { otherStreams?: boolean; mono?: boolean } = {}) {
     this.otherStreams = !!opts.otherStreams
+    this.keepMono = !!opts.mono
   }
 
   feed(chunk: string): GameLine[] {
@@ -78,7 +84,7 @@ export class GameLineReader {
         case 'pushstream': this.endStream(out); this.stream = attr(tok, 'id') || 'unknown'; break
         case 'popstream':  this.endStream(out); break
         case 'style':      this.roomName = attr(tok, 'id') === 'roomName'; break
-        case 'output':     this.mono = attr(tok, 'class') === 'mono'; break
+        case 'output':     this.mono = !this.keepMono && attr(tok, 'class') === 'mono'; break
       }
     }
     return out

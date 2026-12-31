@@ -2,6 +2,7 @@ import { join } from 'path'
 import { SettingsStore } from './lib/settings-store'
 import { BroadcastBus } from './lib/broadcast-bus'
 import { HoldingsStore } from './lib/holdings-store'
+import { MissionBoard } from './lib/mission-board'
 import { ProfileSyncStore } from './lib/profile-sync-store'
 
 // ── Per-user data isolation ─────────────────────────────────────────────────────
@@ -27,6 +28,8 @@ export interface UserContext {
   holdings:  HoldingsStore
   /** Opt-in GitHub → profiles/ sync (shared by the HTTP push route and sessions). */
   profileSync: ProfileSyncStore
+  /** Live status of every character this user has in game, for mission control. */
+  mission: MissionBoard
 }
 
 export class UserRegistry {
@@ -59,7 +62,7 @@ export class UserRegistry {
       // character than the one that wrote it.
       ctx = {
         userId: id, dir, settings, broadcast: new BroadcastBus(dir), holdings: new HoldingsStore(dir),
-        profileSync: new ProfileSyncStore(dir),
+        profileSync: new ProfileSyncStore(dir), mission: new MissionBoard(),
       }
       this.cache.set(id, ctx)
     }

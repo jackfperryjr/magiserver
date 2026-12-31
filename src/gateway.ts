@@ -7,6 +7,7 @@ import type { AccountStore } from './accounts'
 import { recordAuthFailure } from './security-watch'
 import { clientIp } from './invite-requests'
 import { maintenanceChanges } from './lich-update-cron'
+import { attachControlClient } from './control-client'
 
 // ── Wire protocol ──────────────────────────────────────────────────────────────
 // A tiny JSON envelope that mirrors Electron's IPC:
@@ -45,7 +46,7 @@ interface LiveSession {
   session: Session
   grace: ReturnType<typeof setTimeout> | null
   detachedAt: number | null   // when the last client dropped (null while attached)
-  keepAlive: boolean          // paid: hold across client absence; free: short grace
+  keepAlive: boolean          // hold across client absence (account keep-alive); else short grace
   createdAt: number           // when this session first attached (for uptime/metrics)
 }
 
@@ -56,7 +57,7 @@ export interface SessionStat {
   charName:      string
   gameConnected: boolean
   clients:       number    // attached devices/watchers
-  paid:          boolean
+  keepAlive:     boolean
   detached:      boolean   // no client attached right now (in grace/keepalive)
   connectedAt:   number
 }
@@ -68,13 +69,18 @@ export interface GatewaySnapshot {
   sessions:      SessionStat[]
 }
 /** A gateway exposes a live snapshot of its sessions for the metrics endpoints. */
-export interface GatewayHandle { snapshot(): GatewaySnapshot }
+export interface GatewayHandle {
+  snapshot(): GatewaySnapshot
+  /** Apply a keep-alive change from /admin to the account's live sessions now. */
+  setKeepAlive(userId: string, on: boolean): void
+}
 
 /** Extra fields we stash on the upgrade request to carry into the connection. */
 interface ConnReq {
-  magiloomUser?: string; magiloomKey?: string; magiloomPaid?: boolean; magiloomWatch?: boolean
+  magiloomUser?: string; magiloomKey?: string; magiloomKeepAlive?: boolean; magiloomWatch?: boolean
   magiloomReplay?: boolean
   magiloomBatch?: boolean
+  magiloomControl?: boolean   // a mission-control client: follows the account, owns no session
 }
 
 /** Attach the game WebSocket gateway at /ws on an existing HTTP server.
@@ -145,24 +151,35 @@ export function attachGateway(
       socket.destroy()
       return
     }
+    // Mission control reads every character on an ACCOUNT, so it needs a real
+    // signed-in account — never the client-named ?user= bucket below.
+    const control = url.searchParams.get('control') === '1'
+    if (control && !account) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+      socket.destroy()
+      return
+    }
     if (account) {
       const acctUser = `acct-${account.id}`
-      const paid = account.tier === 'paid'
-      // WATCH mode (paid): attach to ANOTHER of this account's live sessions instead
-      // of this device's own — but only if it actually exists, else fall back to own.
+      // Keep-alive comes with the paid plan or is granted per account from /admin.
+      const keepAlive = account.keepAlive
+      // WATCH mode (any signed-in account): attach to ANOTHER of this account's live
+      // sessions instead of this device's own — but only if it actually exists, else
+      // fall back to own. It costs nothing: it opens no session, it joins one.
       // Attaching is non-destructive now (multi-emit broadcasts to every client), so
       // the watcher mirrors the stream rather than stealing it.
       const watchConn = url.searchParams.get('watch') ?? ''
-      const useConn = (paid && watchConn && sessions.has(`${acctUser}|${watchConn}`)) ? watchConn : conn
+      const useConn = (watchConn && sessions.has(`${acctUser}|${watchConn}`)) ? watchConn : conn
       r.magiloomUser  = acctUser
       r.magiloomKey   = `${acctUser}|${useConn}`
-      r.magiloomPaid  = paid
+      r.magiloomKeepAlive = keepAlive
       r.magiloomWatch = useConn !== conn
+      r.magiloomControl = control
     } else {
       const userId = url.searchParams.get('user') ?? 'default'
       r.magiloomUser  = userId
       r.magiloomKey   = `${userId}|${conn}`
-      r.magiloomPaid  = false
+      r.magiloomKeepAlive = false
       r.magiloomWatch = false
     }
 
@@ -178,7 +195,7 @@ export function attachGateway(
   wss.on('connection', (ws: WebSocket, req: ConnReq) => {
     const userId   = req.magiloomUser ?? 'default'
     const key      = req.magiloomKey ?? userId
-    const paid     = req.magiloomPaid ?? false
+    const keepAlive = req.magiloomKeepAlive ?? false
     const replay   = req.magiloomReplay ?? false
     const batch    = req.magiloomBatch ?? false
     const emit = (channel: string, ...args: unknown[]) => {
@@ -194,6 +211,12 @@ export function attachGateway(
     maintenanceChanges.on('change', onMaintenance)
     ws.on('close', () => maintenanceChanges.off('change', onMaintenance))
 
+    // Mission control: follow the account's board; no game session of its own.
+    if (req.magiloomControl) {
+      attachControlClient(ws, registry.get(userId), (c) => sessions.get(`${userId}|${c}`)?.session)
+      return
+    }
+
     // Attach to the session for this key (creating it if new). Multiple clients may
     // attach to one session (a device watching another) — events broadcast to all, so
     // a newcomer mirrors the stream instead of stealing it. Attaching cancels any
@@ -202,7 +225,7 @@ export function attachGateway(
     if (live) {
       if (live.grace) { clearTimeout(live.grace); live.grace = null }
       live.detachedAt = null
-      live.keepAlive = live.keepAlive || paid   // a paid client attaching upgrades it
+      live.keepAlive = live.keepAlive || keepAlive   // a keep-alive client attaching upgrades it
     } else {
       // Session adoption. The live-session key is `${bucket}|${conn}`, and `conn` is a
       // STABLE per-client id (localStorage) while the bucket flips device↔account when
@@ -222,13 +245,13 @@ export function attachGateway(
       if (adopted && adoptedKey) {
         if (adopted.grace) { clearTimeout(adopted.grace); adopted.grace = null }
         adopted.detachedAt = null
-        adopted.keepAlive = adopted.keepAlive || paid
+        adopted.keepAlive = adopted.keepAlive || keepAlive
         sessions.delete(adoptedKey)
         sessions.set(key, adopted)
         live = adopted
       } else {
         const userCtx = registry.get(userId)
-        live = { session: new Session(userCtx, server), grace: null, detachedAt: null, keepAlive: paid, createdAt: Date.now() }
+        live = { session: new Session(userCtx, server), grace: null, detachedAt: null, keepAlive, createdAt: Date.now() }
         sessions.set(key, live)
       }
     }
@@ -246,7 +269,7 @@ export function attachGateway(
       if (msg.t !== 'invoke') return
 
       // Cross-session query, answered by the gateway (it owns the sessions map): list
-      // this account's live sessions so a paid client can pick one to watch.
+      // this account's live sessions so a client can pick one to watch.
       if (msg.channel === 'session:list') {
         const prefix = userId + '|'
         const result: Array<{ conn: string; charName: string; connected: boolean; current: boolean }> = []
@@ -287,7 +310,7 @@ export function attachGateway(
         if (sessions.get(key) !== cur || cur.detachedAt === null) return  // reattached
         const abandoned = Date.now() - cur.detachedAt
         if (cur.keepAlive && session.isGameConnected() && abandoned < KEEPALIVE_MS) {
-          cur.grace = setTimeout(check, KEEPALIVE_POLL_MS)  // paid + live — keep holding
+          cur.grace = setTimeout(check, KEEPALIVE_POLL_MS)  // keep-alive + live — keep holding
           return
         }
         sessions.delete(key)
@@ -307,6 +330,12 @@ export function attachGateway(
   // anyone playing, and listing them showed a permanent phantom "(logging in…)" row.
   // Session.isSessionActive() is the flag that separates the two.
   return {
+    setKeepAlive(userId: string, on: boolean): void {
+      // Turning it off lets a session held with nobody attached fall away at its
+      // next keep-alive poll, which is the point: it stops costing memory.
+      const prefix = userId + '|'
+      for (const [k, lv] of sessions) if (k.startsWith(prefix)) lv.keepAlive = on
+    },
     snapshot(): GatewaySnapshot {
       const stats: SessionStat[] = []
       const onlineNames = new Set<string>()
@@ -326,7 +355,7 @@ export function attachGateway(
           charName:      s.getCharName(),
           gameConnected,
           clients,
-          paid:          lv.keepAlive,
+          keepAlive:     lv.keepAlive,
           detached:      lv.detachedAt !== null,
           connectedAt:   lv.createdAt,
         })
