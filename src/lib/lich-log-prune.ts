@@ -157,7 +157,7 @@ export function pruneLichLogs(lichHome: string, opts: PruneOptions = {}): PruneR
 }
 
 /**
- * Prune MAGILOOM's own game-output logs — DATA_DIR/users/<id>/logs/, one .log per
+ * Prune L4NT3RN's own game-output logs — DATA_DIR/users/<id>/logs/, one .log per
  * character per day plus its .jsonl event sidecar.
  *
  * These are a separate grower from Lich's and were unbounded for longer: the first
@@ -388,7 +388,7 @@ function jointCutoff(lichHome: string, userDir: string, maxBytes: number): numbe
   return 0   // everything fits; nothing to cut
 }
 
-/** Bytes held by Magiloom's own logs for a user, sidecars included. */
+/** Bytes held by L4NT3RN's own logs for a user, sidecars included. */
 export function magiloomLogBytes(userDir: string): number {
   const dir = join(userDir, 'logs')
   if (!existsSync(dir)) return 0

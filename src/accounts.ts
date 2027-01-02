@@ -2,7 +2,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'crypto'
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from 'fs'
 import { join, dirname } from 'path'
 
-// ── Magiloom accounts (dormant infrastructure) ──────────────────────────────────
+// ── L4NT3RN accounts (dormant infrastructure) ──────────────────────────────────
 // Real per-user accounts, distinct from the Simutronics game account and from the
 // per-device `?user=` bucket. This is the identity layer a PAID "watch mode" needs:
 // a stable id that ties a persistent server-side DR session (and its push

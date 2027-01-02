@@ -23,7 +23,7 @@ interface InvokeMsg { t: 'invoke'; id: number; channel: string; args?: unknown[]
 
 const token = process.env['MAGILOOM_TOKEN'] ?? ''
 
-// Require a real Magiloom account (a valid ?auth= token) on every connection — no
+// Require a real L4NT3RN account (a valid ?auth= token) on every connection — no
 // anonymous ?user= device buckets. Only meaningful with accounts enabled (the
 // gateway is handed a non-null AccountStore); the check below guards on that so a
 // require-without-accounts misconfig can't lock everyone out. See README + index.ts.
@@ -232,7 +232,7 @@ export function attachGateway(
       // the SAME client signs in or out. So on a re-bucketing reconnect there may be a
       // running session for this exact conn under the OLD bucket — re-key it to the new
       // bucket instead of dropping the character. This is what lets a player start DR
-      // anonymously and then sign into their Magiloom account (or sign out) without
+      // anonymously and then sign into their L4NT3RN account (or sign out) without
       // re-logging-in. conn is unguessable and unique per client, so this only ever
       // matches the client's own prior session. Skipped in watch mode (that key already
       // resolved to the watched session above, so `live` was truthy).

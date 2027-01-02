@@ -1,4 +1,4 @@
-/* Ad-hoc e2e for the Magiloom messaging hub — run: npx tsx test-messaging.ts
+/* Ad-hoc e2e for the L4NT3RN messaging hub — run: npx tsx test-messaging.ts
  * Drives MessageHub directly with mock sessions (the messaging logic is independent
  * of the game socket), covering: presence, contact requests + accept, mutual
  * auto-accept, online delivery, offline queue + flush on connect, non-contact

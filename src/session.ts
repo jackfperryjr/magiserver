@@ -378,7 +378,7 @@ export class Session {
    *  devices). The MessageHub calls this to deliver cross-session messages/presence. */
   deliver(channel: string, ...args: unknown[]): void { this.emit(channel, ...args) }
 
-  /** Web-push an incoming Magiloom message to this character's devices — but only when
+  /** Web-push an incoming L4NT3RN message to this character's devices — but only when
    *  the app is CLOSED (no client attached), since an open app gets the in-app toast.
    *  Gated by the user's push opt-in (Settings → Notifications → Direct messages). The
    *  MessageHub calls this on the recipient's session(s). Mirrors trigger-engine's
@@ -596,7 +596,7 @@ export class Session {
       case 'broadcast:send':        return this.user.broadcast.send(a[0] as string)
       case 'broadcast:set-receive': return this.user.broadcast.setReceive(a[0] as boolean)
 
-      // ── Magiloom messaging (character-to-character; separate from in-game speech) ──
+      // ── L4NT3RN messaging (character-to-character; separate from in-game speech) ──
       // The actor is ALWAYS the authenticated character name (this.charName) — never
       // taken from args — so a client can only ever act as the character it logged in
       // to SGE as. Rejected until a character is connected.
@@ -636,7 +636,7 @@ export class Session {
       // zone. One client clearing a zone would erase geography for every other
       // player, which is what map:delete-zone used to do. Both it and map:clear are
       // refused remotely; a zone can still be corrected room-by-room via save-zone.
-      // Account inventory. Belongs to the signed-in Magiloom account (this.user), so
+      // Account inventory. Belongs to the signed-in L4NT3RN account (this.user), so
       // any character of that account reads what any other filed. The game account
       // and character are taken from the client: they only decide where WITHIN this
       // user's own file a report sits, so a wrong value can mislabel the user's own
@@ -852,7 +852,7 @@ export class Session {
     return userLichHome(this.server.dataDir, this.user.userId)
   }
 
-  /** The signed-in Magiloom account id, or throw — sync tokens are minted per account. */
+  /** The signed-in L4NT3RN account id, or throw — sync tokens are minted per account. */
   private requireAccountId(): string {
     const id = /^acct-(.+)$/.exec(this.user.userId)?.[1]
     if (!id || !this.server.accounts) throw new Error('Sign in to a L4NT3RN account to use GitHub sync.')
@@ -875,7 +875,7 @@ export class Session {
     }
   }
 
-  /** Is the signed-in Magiloom account on the MAGILOOM_ADMIN_EMAILS allowlist? */
+  /** Is the signed-in L4NT3RN account on the MAGILOOM_ADMIN_EMAILS allowlist? */
   private isAdmin(): boolean {
     const id = /^acct-(.+)$/.exec(this.user.userId)?.[1]
     return !!(id && this.server.accounts?.getAccount(id)?.admin)

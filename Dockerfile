@@ -1,4 +1,4 @@
-# Magiloom server image: Ruby (Lich) + Node (gateway). Lich is cloned at build time.
+# L4NT3RN server image: Ruby (Lich) + Node (gateway). Lich is cloned at build time.
 #
 # Ruby 4.0+ is required by Lich 5, and Ruby 4.x images ship on trixie, not bookworm —
 # so this pins the base OS too. apt package names are unchanged on trixie.
@@ -64,4 +64,7 @@ ENV MAGILOOM_DATA_DIR=/data
 # Persist /data by attaching a Railway Volume mounted at /data. Railway ignores the
 # Dockerfile VOLUME instruction, so it's omitted; without a volume /data is ephemeral.
 EXPOSE 8787
-CMD ["npm", "start"]
+# node directly, never `npm start`: npm would be PID 1 and Railway's SIGTERM would not
+# reach the server, so shutdown() never ran and every replaced deploy was force-killed
+# and shown as "Crashed". railway.json sets the same command and the grace period.
+CMD ["node", "dist/index.js"]

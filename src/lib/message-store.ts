@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from '
 
 // ── Per-character messaging store ────────────────────────────────────────────────
 // One JSON file per character (`<normName>.json`) holding that character's own view
-// of the Magiloom messaging graph: its contacts, the pending friend requests in
+// of the L4NT3RN messaging graph: its contacts, the pending friend requests in
 // both directions, and its message threads. This is the durable half of the system
 // (presence + routing is in-memory in message-hub.ts).
 //

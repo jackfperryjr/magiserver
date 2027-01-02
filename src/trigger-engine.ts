@@ -31,7 +31,7 @@ export interface PushConfig {
   whisper: boolean
   speech:  boolean   // room "says"
   thought: boolean
-  message: boolean   // Magiloom character-to-character messages (see message-hub.ts)
+  message: boolean   // L4NT3RN character-to-character messages (see message-hub.ts)
 }
 export const DEFAULT_PUSH: PushConfig = {
   enabled: false, mention: false, whisper: false, speech: false, thought: false, message: false,

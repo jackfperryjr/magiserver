@@ -1,6 +1,6 @@
 /* Ad-hoc e2e for the account inventory — run: npx tsx test-holdings.ts
  * Drives the per-user HoldingsStore the way sessions do, covering: one store per
- * Magiloom account shared by all its sessions, isolation between accounts, a report
+ * L4NT3RN account shared by all its sessions, isolation between accounts, a report
  * filed by one session reaching the others, replace-not-merge, the family vault
  * living on the game account, input cleaning, and on-disk persistence. */
 import { mkdtempSync, rmSync, existsSync } from 'fs'
@@ -19,7 +19,7 @@ const dir = mkdtempSync(join(tmpdir(), 'magiloom-holdings-'))
 try {
   const users = new UserRegistry(dir)
 
-  // Two sessions of one Magiloom account (two characters, or phone + desktop).
+  // Two sessions of one L4NT3RN account (two characters, or phone + desktop).
   const a1 = users.get('jack@example.com').holdings
   const a2 = users.get('Jack@Example.com').holdings
   check('one account, one store, whatever the case of the id', a1 === a2)
@@ -44,7 +44,7 @@ try {
   a1.put({ account: 'JACKP', character: 'Refia', kind: 'inv', items: [{ name: 'a hat', depth: 0 }] })
   check('running a report again replaces it', a1.get().accounts['jackp'].characters['refia'].inv?.items.map(i => i.name).join() === 'a hat')
 
-  // Another Magiloom account sees none of it.
+  // Another L4NT3RN account sees none of it.
   const b = users.get('someone-else@example.com').holdings
   check('accounts are isolated', Object.keys(b.get().accounts).length === 0)
   b.put({ account: 'JACKP', character: 'Refia', kind: 'inv', items: [{ name: 'a decoy', depth: 0 }] })

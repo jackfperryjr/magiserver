@@ -33,7 +33,7 @@ import {
   startSecurityWatch, stopSecurityWatch, recordAuthFailure, reportSecurityProblem, securityStatus,
 } from './security-watch'
 
-// ── Headless Magiloom server ────────────────────────────────────────────────────
+// ── Headless L4NT3RN server ────────────────────────────────────────────────────
 // The desktop app's src/main/index.ts, minus Electron. It hosts the game
 // connection + Lich + script engine per client over a WebSocket, so a PWA (or the
 // desktop app in "remote" mode) can drive DragonRealms without a local install.
@@ -72,7 +72,7 @@ const ACCOUNTS_ENABLED = process.env['MAGILOOM_ACCOUNTS_ENABLED'] === '1'
 const OPEN_SIGNUPS = process.env['MAGILOOM_OPEN_SIGNUPS'] === '1'
 // Admin metrics dashboard (/admin + /admin/stats). Gated two ways, both off by
 // default so the whole surface 404s until one is configured:
-//   • MAGILOOM_ADMIN_EMAILS — the preferred gate: sign in with a Magiloom account
+//   • MAGILOOM_ADMIN_EMAILS — the preferred gate: sign in with a L4NT3RN account
 //     whose email is allowlisted (claim-on-first-login sets the password). Uses the
 //     AccountStore directly, independent of the public MAGILOOM_ACCOUNTS_ENABLED flag.
 //   • MAGILOOM_ADMIN_TOKEN — an optional shared-secret break-glass, still accepted.
@@ -244,7 +244,7 @@ const httpServer = createServer((req, res) => {
   }
 
   // ── Admin metrics dashboard (off unless a gate is configured — see ADMIN_ENABLED) ─
-  // /admin serves the viewer page; /admin/login authenticates a Magiloom account on
+  // /admin serves the viewer page; /admin/login authenticates a L4NT3RN account on
   // the admin allowlist; /admin/stats is the gated data feed (which DOES include
   // character names — for the operator's eyes only).
   if (url.pathname === '/admin' || url.pathname === '/admin/login' ||
@@ -274,7 +274,7 @@ const httpServer = createServer((req, res) => {
       return
     }
 
-    // Sign in with a Magiloom account. Only allowlisted emails may reach this, and an
+    // Sign in with a L4NT3RN account. Only allowlisted emails may reach this, and an
     // allowlisted email with no account yet CLAIMS it here (first password wins), so
     // the operator never needs a separate registration step.
     if (url.pathname === '/admin/login' && req.method === 'POST') {
@@ -484,7 +484,7 @@ const httpServer = createServer((req, res) => {
     // sessions wrote — see gateway.ts (`acct-${account.id}`).
     const store = new LogStore(users.get(`acct-${account.id}`).dir)
 
-    // Both kinds of log this account has on the server. Magiloom's own (flat, one per
+    // Both kinds of log this account has on the server. L4NT3RN's own (flat, one per
     // character per day) and, when the server has been running Lich for them, Lich's
     // — which are the better record, since nothing has been flattened out of them.
     if (url.pathname === '/logs') {
@@ -577,14 +577,14 @@ startRewardsCron({
 httpServer.listen(PORT, () => {
   announceBoot(DATA_DIR)
   // eslint-disable-next-line no-console
-  console.log(`[magiloom-server] listening on :${PORT}  (ws at /ws, data in ${DATA_DIR})`)
+  console.log(`[l4nt3rn-server] listening on :${PORT}  (ws at /ws, data in ${DATA_DIR})`)
   if (!process.env['MAGILOOM_TOKEN']) {
     // eslint-disable-next-line no-console
-    console.warn('[magiloom-server] MAGILOOM_TOKEN is not set — the /ws gateway is OPEN. Set it before exposing this server.')
+    console.warn('[l4nt3rn-server] MAGILOOM_TOKEN is not set — the /ws gateway is OPEN. Set it before exposing this server.')
   }
   if (process.env['MAGILOOM_REQUIRE_ACCOUNT'] === '1' && !ACCOUNTS_ENABLED) {
     // eslint-disable-next-line no-console
-    console.warn('[magiloom-server] MAGILOOM_REQUIRE_ACCOUNT=1 but MAGILOOM_ACCOUNTS_ENABLED is off — account enforcement is INACTIVE (no account layer to enforce). Set MAGILOOM_ACCOUNTS_ENABLED=1.')
+    console.warn('[l4nt3rn-server] MAGILOOM_REQUIRE_ACCOUNT=1 but MAGILOOM_ACCOUNTS_ENABLED is off — account enforcement is INACTIVE (no account layer to enforce). Set MAGILOOM_ACCOUNTS_ENABLED=1.')
   }
 })
 
@@ -633,14 +633,14 @@ function runLogPrune(): void {
       // Break the total down by category — "2 GB reclaimed" doesn't say whether the
       // policy that mattered was retention, the byte ceiling, or the map de-dup.
       // eslint-disable-next-line no-console
-      console.log(`[magiloom-server] pruned ${r.removed} file(s), ${mb(r.bytes)} MB ` +
+      console.log(`[l4nt3rn-server] pruned ${r.removed} file(s), ${mb(r.bytes)} MB ` +
         `reclaimed across ${r.users} user(s) — lich logs ${mb(r.byKind.lichLogs)} MB, ` +
         `lantern logs ${mb(r.byKind.magiloomLogs)} MB, lich maps ${mb(r.byKind.lichMaps)} MB`)
     }
   } catch (err) {
     // Retention is housekeeping; a failure here must not stop the server booting.
     // eslint-disable-next-line no-console
-    console.warn('[magiloom-server] log prune failed:', err)
+    console.warn('[l4nt3rn-server] log prune failed:', err)
   }
 }
 
@@ -648,7 +648,10 @@ runLogPrune()
 const pruneTimer = setInterval(runLogPrune, PRUNE_INTERVAL_MS)
 pruneTimer.unref()
 
-function shutdown(): void {
+function shutdown(signal: NodeJS.Signals): void {
+  // Logged so a deploy being replaced reads as a stop, not a crash with no explanation.
+  // eslint-disable-next-line no-console
+  console.log(`[l4nt3rn-server] ${signal} received, shutting down`)
   clearInterval(pruneTimer)
   stopRewardsCron()
   stopLichUpdateCron()

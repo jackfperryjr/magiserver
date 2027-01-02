@@ -12,10 +12,10 @@ import { realInside } from './lich-sandbox'
 //
 // The .xml is the best record of a session that exists anywhere: nothing has been
 // flattened out of it, so room names and full skill names survive, and `<prompt
-// time=…>` gives it a real clock. That makes it worth exposing alongside Magiloom's
+// time=…>` gives it a real clock. That makes it worth exposing alongside L4NT3RN's
 // own logs rather than leaving it stranded on disk.
 //
-// SAFETY. Magiloom's own log dir is flat, so a filename pattern was jail enough. This
+// SAFETY. L4NT3RN's own log dir is flat, so a filename pattern was jail enough. This
 // tree is nested, so the whole RELATIVE PATH is validated against one exact shape
 // instead — character directory, year, month, Lich's timestamped filename. Nothing
 // else is representable: no separators beyond the three, no traversal, no absolute

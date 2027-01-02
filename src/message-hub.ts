@@ -4,7 +4,7 @@ import {
   type Message, type ContactBook,
 } from './lib/message-store'
 
-// ── Magiloom messaging hub (server-global) ───────────────────────────────────────
+// ── L4NT3RN messaging hub (server-global) ───────────────────────────────────────
 // The in-memory half of the messaging system: it holds live PRESENCE (which
 // character names have a session attached right now) and ROUTES messages and
 // contact events between characters. Durable state (contacts, threads, offline
